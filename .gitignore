@@ -1,0 +1,55 @@
+# Visual Studio and user-specific files
+.vs/
+.vscode/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.rsuser
+
+# Build and test output
+**/bin/
+**/obj/
+artifacts/
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.xml
+coverage*.json
+coverage*.info
+*.binlog
+*.log
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.env
+appsettings.Local.json
+appsettings.*.Local.json
+*.pfx
+*.publishsettings
+*.pubxml
+
+# Local databases and infrastructure state
+*.mdf
+*.ldf
+*.ndf
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfbackend
+tfplan
+*.tfplan
+*.tfplan.*
+
+# Documentation build artifacts
+.cache/
+.venv/
+__pycache__/
+*.pyc
+site/

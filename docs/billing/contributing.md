@@ -1,0 +1,686 @@
+# Local development and contributions
+
+## Projects
+
+| Location | Responsibility |
+|---|---|
+| `src/Billing.Api` | Minimal API and feature endpoints |
+| `src/Billing.Application` | Use cases and provider-neutral ports |
+| `src/Billing.Domain` | Domain rules without infrastructure dependencies |
+| `src/Billing.Infrastructure` | Persistence and provider adapters |
+| `tests/Billing.UnitTests` | Domain and application unit tests |
+| `tests/Billing.IntegrationTests` | API and infrastructure integration tests |
+
+Use feature folders within the relevant boundary. Keep shared types at the
+narrowest useful scope and follow Identity's direct-service approach rather
+than adding a mediator by default. Update tests and documentation with behavior.
+
+## Formatting and XML documentation
+
+The root `.editorconfig` mirrors Identity's applicable formatting rules.
+`Directory.Build.props` generates XML documentation and treats missing public
+or protected documentation and malformed XML documentation as build errors.
+Also document internal types and members, which CS1591 does not enforce.
+Document constructors, parameters, return values, enum members, and other
+applicable public, protected, and internal API surface. Use `inheritdoc` when
+an implementation shares an existing contract.
+
+## Build and test
+
+Install the .NET 10 SDK and run `dotnet build .\Billing.slnx` and
+`dotnet test .\Billing.slnx` from the repository root. Integration tests need
+Docker with Linux containers; they start a disposable SQL Server. See the root
+README for startup. The default API does not connect to SQL or Stripe.
+
+The migrations are in `src/Billing.Infrastructure/Persistence/Migrations`.
+For EF migration commands, install a compatible `dotnet-ef` tool and set the
+`BILLING_MIGRATIONS_CONNECTION` environment variable from a secure local
+source. Target a dedicated Billing database, not Identity's database. Review
+the target, migration, credentials, and backup before applying migrations; the
+API does not apply them automatically. The webhook inbox contains original
+payloads that may include customer information. Restrict database access and
+establish retention and deletion policies before use.
+
+The authority migration explicitly refuses to run on a database with existing
+accounts: a reviewed authority backfill is required instead of assigning an
+arbitrary owner. Do not clear existing data to make a migration succeed.
+
+## Local sandbox secrets
+
+The API project already has a User Secrets ID. In Visual Studio, right-click
+`Billing.Api` and select **Manage User Secrets**. Add the following entries to
+the existing user-secrets JSON, preserving any other entries. Replace the
+placeholders locally; do not put real values in this repository or share them
+in chat.
+
+```json
+{
+  "ConnectionStrings:Billing": "<dedicated-local-billing-connection-string>",
+  "Billing:Stripe:SecretKey": "<stripe-sandbox-test-secret-or-restricted-key>"
+}
+```
+
+Use the sandbox's `sk_test_` or `rk_test_` key, never a live key. For webhook
+testing, also add `Billing:Stripe:WebhookSecret` with the signing secret for the
+specific sandbox endpoint or local forwarding session; this is separate from the
+API key. Other Identity and feature settings described below are still required.
+Adding a key does not enable any route, migrate the database, or initiate a
+Stripe request. Run the API with the local `https` project profile so it starts
+in Development and loads its user secrets. Do not assume the Docker profile has
+access to the host user's secrets.
+
+[.NET User Secrets](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-10.0)
+are stored outside the repository but **are not encrypted**. Use only a trusted
+development profile and test data, restrict local machine access, and use an
+appropriate managed secret store for deployed environments. The
+`dotnet user-secrets list` command prints secret values; do not include its
+output in logs, screenshots, issue reports, or chat.
+
+## Optional development endpoints
+
+These routes are disabled by default and fail startup if enabled outside the
+Development environment. They are for test data only and are omitted from
+OpenAPI while the contracts are evolving. Checkout can create Stripe test-mode
+subscriptions, but the service does not process payments or activate entitlements.
+
+To enable payer routes, configure a dedicated migrated Billing database via
+`ConnectionStrings:Billing`, set `Billing:Accounts:Enabled=true`, and provide:
+
+- `Billing:Identity:Authority`: the trusted HTTPS Auth0 issuer origin ending
+  in `/`.
+- `Billing:Identity:Audience`: the API audience accepted by both services.
+- `Billing:Identity:Origin`: the trusted HTTPS Identity API origin ending in `/`.
+- `Billing:Identity:MfaClaimNamespace` and `Billing:Identity:AllowedClients`:
+  the same MFA claim namespace and allowed human client IDs configured in
+  Identity as `Iam:TenantMfaClaimNamespace` and `Iam:TenantMfaAllowedClients`.
+
+Identity must have IAM and tenant MFA enforcement enabled. Billing validates
+the bearer token and recent MFA evidence, then calls Identity to check tenant
+access and owner role. `POST /v1/billing-accounts` accepts
+`{"organizationId":"<guid>"}` and returns the payer; a repeated request for the
+authority organization returns the same payer. The endpoint
+`GET /v1/billing-accounts/{accountId}` returns the payer identifier and its
+authority organization only when the caller currently owns that authority
+organization; a missing or inaccessible payer returns 404. This read does not
+establish entitlement or payment status. The endpoint
+`GET /v1/billing-accounts/by-organization/{organizationId}` discovers an
+existing payer for a linked organization without creating an account or link.
+The caller must currently own both the requested organization and the payer's
+authority organization. An unlinked or inaccessible organization returns 404,
+and the response is not cached. Identity checks and the Billing lookup are not
+atomic; this does not establish a subscription, payment, or entitlement.
+The endpoint
+`POST /v1/billing-accounts/{accountId}/organizations` accepts the same body
+and requires the caller to own both organizations. It returns 204 on creation
+or an identical retry, 404 for inaccessible accounts, and 409 if the
+organization is already linked elsewhere. There is no unlink or authority
+transfer yet.
+
+`GET /v1/billing-accounts/{accountId}/organizations` returns up to 20 linked
+organization IDs and a nullable `nextCursor`. To request another page, pass the
+cursor as `?after=<guid>`. Each request requires current ownership of the payer's
+authority organization and every organization on that page; an inaccessible
+account or organization returns 404 without a partial page. The response is not
+cached. Paging is not a snapshot: concurrent links may not appear in a traversal
+already underway, and Identity checks are not atomic with Billing reads.
+The list does not establish subscriptions, paid seats, or entitlements.
+
+To enable test-mode Checkout, first enable the payer routes, then configure:
+
+- `Billing:Checkout:Enabled=true` and `Billing:Stripe:SecretKey` as a Stripe
+  test-mode secret or restricted key. Never use a live key or commit the key.
+- `Billing:Checkout:SuccessUrl` and `Billing:Checkout:CancelUrl` as trusted
+  absolute HTTPS URLs without embedded credentials.
+- `Billing:Checkout:Prices:<module-code>` as the corresponding Stripe test-mode
+	recurring price ID, for each module. Configure the Stripe key with permission
+  to retrieve prices. Before creating a session, the service checks that each
+  distinct price is active, test-mode, recurring, licensed (not metered), and
+  has no quantity transformation; all prices must have the same currency and
+  billing interval. This conservative policy deliberately rejects mixed intervals
+  and transformed quantities. Stripe remains authoritative and prices can
+  change after validation. Review the actual amounts, tiers, currency, tax
+  behavior, and proration policy separately; the check does not validate them.
+
+With Checkout enabled, an authorized payer owner can read configured module
+codes at `GET /v1/billing-accounts/{accountId}/checkout/modules`. The uncached
+response returns at most 20 codes in ordinal order and a nullable `nextCursor`;
+pass the URL-encoded cursor as `?startingAfter=<cursor>` for the next page.
+It reads the configuration snapshot loaded when the application starts and
+does not contact Stripe. It does not expose price IDs, amounts, names, taxes,
+or billing intervals, and does not guarantee a price is active or purchasable.
+It is not a quote, purchase, or entitlement. Configuration changes after an
+application restart may change pagination results.
+
+For a non-mutating sandbox readiness check, additionally set
+`Billing:CheckoutValidation:Enabled=true` and send
+`POST /v1/billing-accounts/{accountId}/checkout/validate` with the same JSON
+body as Checkout. The caller must pass the same bearer-token, MFA, payer,
+organization-ownership, and organization-link checks. The endpoint resolves
+prices from the server configuration and retrieves each distinct price from
+Stripe with a 20-second overall provider timeout. It requires price-read
+permission, but no idempotency key. A 204 response means only that the prices
+passed the checks above at that time. Incompatible prices return 503; other
+provider failures can return 502 or 503. It does not create a Stripe customer,
+session, invoice, or subscription, and does not journal an operation, charge a
+payment method, reserve prices, or grant access. It does not verify permissions
+for customer or Checkout creation. The route is separately disabled by default
+and requires Checkout and payer routes to be enabled in Development.
+
+An authorized payer owner can send `POST /v1/billing-accounts/{accountId}/checkout`
+with a single `Idempotency-Key` header containing a nonempty GUID and a JSON
+body such as `{"items":[{"organizationId":"<guid>","moduleCode":"reports","seats":2}]}`.
+Each organization must already be linked to the payer and be owned by the caller.
+Prices and redirect URLs are selected by the server, not by the request. The
+service combines quantities for matching Stripe price IDs across organizations;
+the journal retains the proposed organization and module allocation. This is
+not yet an entitlement or seat-accounting system. The
+response contains a Stripe-hosted session reference and URL; session creation
+does **not** establish payment, subscription state, or an entitlement.
+An invalid, missing, or incompatible configured price returns 503 without
+creating a Checkout session. Other provider failures can return 502 or 503.
+Validation happens after the customer and Checkout operation are journaled.
+For an incompatible price, the service releases the Checkout lease before
+returning the error, so the same idempotency key and parameters can be retried
+after the configured prices are corrected. If releasing the lease fails or the
+request is interrupted, the lease may remain until it expires. The operation
+still retains its original price IDs, URLs, and purchase parameters: changing
+them or using a different key conflicts and requires reconciliation. An
+uncertain Checkout provider call retains its lease and must not be treated as
+proof that no session exists.
+Completed session replays do not depend on revalidating current prices.
+
+An authorized caller can read the latest journaled draft at
+`GET /v1/billing-accounts/{accountId}/checkout/proposal`. The caller must still
+own the payer's authority organization and each organization in the proposal,
+and each organization must remain linked to the payer. The response includes
+the operation ID, proposed organization/module seat counts, and whether a
+session reference was recorded; it excludes provider price IDs and redirect
+URLs. A false `sessionRecorded` value does not prove that Stripe created no
+session. This is the request as journaled, not a current subscription
+allocation, payment confirmation, billable-user count, or entitlement. Older
+version-1 and malformed journal entries are rejected rather than inferred.
+
+With Checkout enabled, an authorized payer owner can call
+`GET /v1/billing-accounts/{accountId}/checkout` to read the recorded current
+session's current Stripe status. The API checks that the test-mode subscription
+session belongs to the payer's journaled customer and returns its reference,
+`status`, `paymentStatus`, and optional `subscriptionReference`. It returns
+404 if no session has been recorded or the payer is inaccessible, and 409 if
+the Stripe customer is not ready. An unrecorded session can still exist in
+Stripe after an uncertain provider operation; a 404 does not establish that no
+session was created. The response is not cached. A session can be
+complete while payment is still pending, and its status does not establish an
+organization allocation or entitlement; later payment changes require separate
+reconciliation. See the [Stripe Checkout Session reference](https://docs.stripe.com/api/checkout/sessions/object).
+
+Only one current Checkout operation is permitted per payer. Retrying the same
+GUID and purchase parameters replays the recorded session; changed parameters or
+a new GUID conflict. An in-flight operation may return 409 with `Retry-After`;
+an uncertain operation older than 23 hours requires manual reconciliation.
+
+After a recorded test-mode session expires, an authorized payer owner may call
+`POST /v1/billing-accounts/{accountId}/checkout/replacements/{previousReference}`
+with a new `Idempotency-Key` GUID and the same JSON shape as Checkout. Current
+organization ownership and links are checked again, and the proposed purchases
+may change. The service requires Stripe to return an expired, unpaid subscription
+session for the payer's journaled customer, with no subscription and no enabled
+Checkout recovery path. Missing or unsafe provider data fails closed. It then
+atomically retires the old operation and claims a new one; concurrent replacement
+attempts cannot both claim it. Retired Checkout operation IDs cannot be reused
+for another Checkout attempt on that payer. Retrying
+the replacement with its original key, previous reference, and identical
+server-resolved parameters replays the result or resumes a safe retry. An
+uncertain provider call remains subject to the 23-hour limit. This does not
+recover unrecorded sessions or prevent subscriptions created independently in
+Stripe; a cancelled browser flow is not sufficient until its session expires.
+This development-only flow is not a production duplicate-subscription guarantee.
+Stored session URLs, retired request data, and webhook payloads require
+restricted database access and a retention policy.
+Checkout journal entries created before price aggregation used version 1 and
+conflict with the current version 2 request; reconcile those test records
+manually rather than deleting them or retrying with changed provider parameters.
+
+For a test-mode payment-method update flow, enable payer routes and set
+`Billing:Portal:Enabled=true`, `Billing:Stripe:SecretKey` to a test key,
+`Billing:Portal:Configuration` to a reviewed test-mode Stripe portal
+configuration ID, and `Billing:Portal:ReturnUrl` to a trusted absolute HTTPS
+URL. Enable payment-method updates in that Stripe configuration. Configure
+the portal conservatively: subscription updates, cancellation, and other
+features must not be used as substitutes for the missing Billing lifecycle.
+Use a separate reviewed portal configuration for the cancellation flow below.
+
+`POST /v1/billing-accounts/{accountId}/payment-method-session` requires the
+same authenticated payer authority as Checkout and no request body. It returns
+404 for an inaccessible payer and 409 until a completed Stripe customer exists.
+The session is a Stripe payment-method update deep link with navigation to the
+rest of the portal hidden and a redirect after completion. Each request creates
+a new short-lived session; it does not replay an `Idempotency-Key` and its URL
+must be treated as a sensitive bearer link. The Stripe flow updates the
+customer's default payment method; subscription-specific payment settings may
+override it. A session does not prove that the method was updated or that an
+invoice was paid. No subscription-change or seat-change portal is exposed.
+
+For a separate **test-mode only** cancellation flow, enable payer routes, set
+`Billing:Cancellation:Enabled=true`, configure `Billing:Stripe:SecretKey` as a
+test key, and set `Billing:Cancellation:Configuration` to a reviewed test-mode
+portal configuration ID and `Billing:Cancellation:ReturnUrl` to a trusted HTTPS
+URL. The key must be permitted to retrieve subscriptions and portal
+configurations and create portal sessions. Enable cancellation in that Stripe
+configuration with `mode=at_period_end` and `proration_behavior=none`.
+
+An authorized payer owner can call
+`POST /v1/billing-accounts/{accountId}/subscriptions/{subscriptionReference}/cancellation-session`.
+The API retrieves the test-mode subscription, verifies that it belongs to the
+payer's journaled customer, and checks that the specified portal configuration
+is active, test-mode, and follows the policy above before issuing a restricted
+Stripe `subscription_cancel` deep link. It returns 404 for an inaccessible payer
+or subscription, 409 for a missing customer or a terminal subscription, and
+503 for an unavailable or incompatible portal configuration. Each call creates
+a new short-lived session; its URL is a sensitive bearer link. Issuing the link
+does not cancel the subscription. Stripe performs the cancellation only if the
+user completes the hosted flow, and webhook processing may be delayed or fail.
+
+**This cancels the entire Stripe subscription**, including every organization
+and module billed through it; it does not remove a single module or seat.
+Provider configuration can change after the API checks it, so the policy check
+is not an atomic guarantee for a later portal action. Entitlement changes,
+auditing, customer communications, and production-safe cancellation policy
+enforcement are not implemented. Do not use this flow for real customers.
+
+For read-only test-mode subscription queries, enable payer routes, configure a
+Stripe test key, and set `Billing:Subscriptions:Enabled=true`. An authorized
+payer owner can call `GET /v1/billing-accounts/{accountId}/subscriptions`.
+The endpoint returns 409 until a completed customer exists, and reads up to 25
+subscriptions of any status directly from Stripe. If `nextCursor` is not null,
+pass it as the `startingAfter` query parameter to request another page.
+Pagination is not a point-in-time snapshot: subscriptions can change between
+requests. Stripe may return only part of a subscription's item list; in that
+case `itemsHaveMore` is true. Use
+`GET /v1/billing-accounts/{accountId}/subscriptions/{subscriptionReference}/items`
+and follow its `nextCursor` through `startingAfter` to read all item pages.
+The service checks that each returned subscription explicitly reports test mode,
+and checks that the subscription belongs to the payer's Stripe customer
+before reading its items. Item billing-period timestamps are included when
+Stripe provides them. The subscription and item-page responses include
+`hasPendingUpdate`: true means Stripe reported a pending update, false means it
+explicitly reported none, and null means the field was not supplied. When an
+update is pending, `pendingUpdateExpiresAt` is its provider-reported expiration.
+These are point-in-time observations, not proof of payment or application. The
+quantities are Stripe price totals, not organization seat allocations.
+This view does not prove that invoices are paid or grant entitlements.
+
+For read-only test-mode invoice history, enable payer routes, configure a Stripe
+test key, and set `Billing:Invoices:Enabled=true`. An authorized payer owner can
+call `GET /v1/billing-accounts/{accountId}/invoices` and follow `nextCursor` via
+the `startingAfter` parameter, as with subscriptions. Each page contains up to
+25 invoices directly from Stripe. Each returned invoice must explicitly report
+test mode. Amounts are integer values in the smallest
+currency unit; the currency determines how to display them. When Stripe supplies
+subscription parent details, the view includes `subscriptionReference`; a null
+value does not prove that the invoice has no subscription. The reference is
+provider-reported and is not independently checked against a subscription
+snapshot. Hosted invoice
+URLs may be absent and, when present, are sensitive bearer links. Treat them
+as confidential. Pagination is not a point-in-time snapshot, and this view
+does not allocate charges across organizations or grant entitlements.
+
+With the same invoice feature enabled, an authorized payer owner can call
+`GET /v1/billing-accounts/{accountId}/invoices/{invoiceReference}/payments`.
+The service checks the invoice belongs to the payer's completed Stripe customer
+before listing up to 25 test-mode invoice-payment allocations. Follow
+`nextCursor` with `startingAfter`; pages are not a point-in-time snapshot.
+The response includes the payment type and reference, requested and nullable
+paid amounts in the currency's smallest unit, status, and creation time.
+An allocation can be partial and can refer to a payment intent, charge, or
+payment record. A missing or inaccessible invoice returns 404. These allocations
+are not a complete payment ledger and do not establish entitlements.
+
+For read-only test-mode payment intent history, enable payer routes, configure a
+Stripe test key with permission to list payment intents, and set
+`Billing:PaymentIntents:Enabled=true`. An authorized payer owner can call
+`GET /v1/billing-accounts/{accountId}/payment-intents` and follow `nextCursor`
+via `startingAfter`. Each page contains at most 25 current Stripe payment
+intents for the payer's completed, matching customer; each must explicitly be
+test-mode. The response includes status, currency, intended amount, amount
+received, and creation time, but no client secret or payment method details.
+Amounts use the currency's smallest unit. Pagination is not a point-in-time
+snapshot. A payment intent is not proof of invoice settlement, and this view
+does not match intents to invoices or include every payment, refund, dispute,
+credit, or balance transaction. It is not a payment ledger and does not grant
+entitlements.
+
+For read-only test-mode refund snapshots, enable payer routes, configure a Stripe
+test key, and set `Billing:Refunds:Enabled=true`. An authorized payer owner can
+call `GET /v1/billing-accounts/{accountId}/refunds` and follow `nextCursor` via
+`startingAfter`. Each page contains at most 25 snapshots ordered by refund ID,
+not creation time, and includes the refund's last reconciliation time. This
+endpoint reads Billing's database, not Stripe, and may be stale or incomplete
+even when it returns an empty page. The webhook worker below must be enabled and
+successfully process supported events to populate and update snapshots; enabling
+refund queries alone does not start it. Pagination is not a point-in-time
+snapshot. The result is not a complete refund ledger, does not initiate a
+refund, and does not grant or revoke entitlements.
+
+For read-only test-mode dispute snapshots, enable payer routes, configure a
+Stripe test key, and set `Billing:Disputes:Enabled=true`. An authorized payer
+owner can call `GET /v1/billing-accounts/{accountId}/disputes` and follow
+`nextCursor` via `startingAfter`. Each page contains at most 25 snapshots
+ordered by dispute ID, not creation time. The response includes the disputed
+charge, optional payment intent, status, amount, creation and last refresh
+times, and the optional provider evidence deadline as Unix seconds. A null
+deadline means none was supplied; zero means the bank or card company does not
+allow a response, and positive values are deadlines.
+These are database snapshots, not a live Stripe query. They can be stale or
+incomplete, including on an empty page, and pagination is not a point-in-time
+snapshot. The worker must successfully process supported dispute events to
+populate them. Use Stripe directly for current deadlines and evidence submission;
+this endpoint does not submit evidence or grant or revoke entitlements.
+
+For test-mode webhook ingestion, also set `Billing:Webhooks:Enabled=true`,
+`Billing:Stripe:LiveMode=false`, and `Billing:Stripe:WebhookSecret` to a test
+endpoint signing secret. Stripe can then send JSON to
+`POST /v1/webhooks/stripe` through an HTTPS development tunnel. The endpoint
+verifies signatures against the original body, limits bodies to 1 MiB, and
+stores verified events before responding. An HTTP 200 confirms **inbox storage
+only**; it does not mean an event was processed. Configure the Stripe endpoint
+for the API version expected by the installed Stripe SDK
+(`StripeConfiguration.ApiVersion`). There is no production webhook endpoint or
+automatic inbox retention.
+
+To enable the optional reconciliation worker, also enable payer endpoints,
+set `Billing:WebhookProcessing:Enabled=true`, and configure a Stripe test key
+with permission to retrieve Checkout sessions, subscriptions, invoices, payment intents, refunds, disputes, and charges. The worker handles
+`customer.subscription.*` and the following invoice event types:
+`invoice.created`, `invoice.updated`, `invoice.finalized`,
+`invoice.finalization_failed`, `invoice.paid`, `invoice.payment_succeeded`,
+`invoice.payment_failed`, `invoice.payment_action_required`, `invoice.voided`,
+and `invoice.marked_uncollectible`. It also handles
+`payment_intent.amount_capturable_updated`, `payment_intent.canceled`,
+`payment_intent.created`, `payment_intent.partially_funded`,
+`payment_intent.payment_failed`, `payment_intent.processing`,
+`payment_intent.requires_action`, and `payment_intent.succeeded`. It also handles
+`refund.created`, `refund.updated`, `refund.failed`, and `charge.refund.updated`.
+It also handles `charge.dispute.created`, `charge.dispute.updated`,
+`charge.dispute.closed`, `charge.dispute.funds_withdrawn`, and
+`charge.dispute.funds_reinstated`.
+It also handles `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, and
+`checkout.session.async_payment_failed` for journaled Checkout sessions.
+For each supported event, it fetches current Stripe state
+instead of trusting the event's potentially stale snapshot, verifies the test
+mode and journaled customer association, and atomically stores a snapshot and
+the processed event state. The invoice snapshot records provider-reported
+status, currency, amounts due and paid, creation time, and provider-reported
+subscription reference when supplied, but not the hosted
+invoice URL. A later missing or different reference for an already-associated
+invoice fails reconciliation for investigation. It is not a payment ledger: a paid invoice need not mean a card
+was charged, and disputes, credits, and later changes require further
+reconciliation. The payment intent snapshot records its status, currency,
+intended and received amounts, and creation time, but no client secret or
+payment method. It does not link the intent to an invoice, record refunds or
+disputes, or constitute a payment ledger. Payment intents without a customer
+cannot be associated with a payer and fail processing. For refunds, the worker
+retrieves the refund and its charge, verifies the charge is test-mode and its
+customer matches the journal, and stores the refund status, amount, currency,
+charge, optional payment intent, and creation time. Refunds without a supported
+charge, known status, or associated customer fail processing. This is not a
+complete refund or payment ledger. Dispute reconciliation validates both the
+dispute and its associated charge as test-mode and associates the charge's
+customer with the journaled payer. It stores the dispute's status, amount,
+currency, charge, optional payment intent, creation time, and evidence deadline;
+it does not store evidence or customer details. The deadline is represented in
+Unix seconds: null means no deadline was supplied, zero means the bank does not
+allow a response, and a positive value is the deadline. The snapshot can be
+stale or incomplete, and is not a complete
+dispute or payment ledger. Credits are not reconciled.
+For Checkout completion the worker checks the journaled customer and current
+test-mode session, then stores an association among the session, subscription,
+and the original validated proposal, plus the provider's current session
+`payment_status`. Events received before the session is journaled are retried.
+If the current session has no subscription reference, reconciliation fails for
+investigation rather than inventing an association. Event names do not determine
+the stored status: out-of-order events also trigger a current-state fetch. The
+association may be recorded while payment is unpaid; it is not proof of payment,
+current subscription quantities, seat allocation, or an entitlement. It does
+not import sessions created outside this service.
+An authorized caller can read an association at
+`GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}`.
+The caller must currently own the payer and every organization in the stored
+proposal, and each must remain linked. The result contains the session,
+subscription, original proposed seats, `refreshedAt`, and `paymentStatus`.
+The status is `paid`, `unpaid`, `no_payment_required`, or null for older records
+that have not been refreshed. It is an observation at `refreshedAt`, can be
+stale, and does not establish ongoing payment, settlement, or entitlements.
+A 404 may mean the
+worker has not processed the event; it does not prove that no subscription
+exists. Enabling Checkout does not enable the worker.
+An authorized caller can also request
+`GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/quantity-comparison`.
+The API aggregates the original journaled quantities by Stripe price and
+compares them to current subscription items after checking the subscription's
+customer. It returns `matchesOriginal` as true or false only when the first
+item page is complete and every item has a quantity. Otherwise it returns null
+with `incompleteReason` set to `more-items` or `quantity-unavailable`. The
+Stripe key needs permission to retrieve subscriptions and list their items.
+This compares provider price totals, not individual organization allocations;
+quantities can change immediately after the read. A match does not establish
+payment, current seat ownership, active subscription status, or entitlements.
+
+For a non-mutating test-mode invoice estimate of a proposed change, also set
+`Billing:ChangePreviews:Enabled=true` and call
+`POST /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/change-preview`
+with the same complete `items` shape as Checkout. The caller must currently own
+the payer and every original and proposed linked organization. The service
+resolves prices from its configured catalog, requires the current subscription
+items to match the original Checkout price totals and Stripe to explicitly report
+no pending update, validates the requested
+prices, and previews at most 20 item changes with Stripe's
+`create_prorations` behavior. Incomplete pages, duplicate current prices,
+quantity drift, a pending or unknown pending-update state, and requests with no
+provider item changes return 409. This is
+not a way to reallocate seats between organizations without changing provider
+totals. The Stripe key must be permitted to retrieve prices and subscriptions,
+list subscription items, and create invoice previews.
+
+The returned `amountDue` and `total` are the provider's estimated **next
+invoice**, which can include other pending charges, credits, discounts, and
+taxes; `total` may be negative. It is not necessarily the immediate charge or
+the recurring price. Provider state can change between the item read, preview,
+and a later action, so this is not a quote or a guarantee. The preview does not
+change the subscription, reserve a price, collect payment, update allocations,
+or grant access. No subscription-change mutation exists yet. Stripe's
+[customer portal](https://docs.stripe.com/customer-management#limitations)
+cannot update subscriptions with multiple products, and its
+[update-confirm flow](https://docs.stripe.com/customer-management/portal-deep-links)
+supports only single-item subscriptions; neither is a substitute for the
+multi-module change workflow.
+The database contains a fenced subscription-change journal for future mutation
+work. It currently allows only one unresolved operation per recorded
+subscription, uses five-minute leases and stops uncertain automatic retries
+after 23 hours. A recorded provider response is only `submitted`, not proof of
+application or payment. There is deliberately no public mutation, automatic
+resolution, release, or recovery mechanism yet; do not write entries manually
+or use the journal to submit provider changes. Journal request data is sensitive
+operational data and needs restricted access and a reviewed retention policy.
+With Development Checkout enabled, `Billing:ChangeQueries:Enabled=true` also
+enables the read-only
+`GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/changes/{operationId}`.
+It requires recent MFA and current payer ownership, checks the recorded Checkout
+customer and subscription association, and requires the caller to own every
+original and proposed linked organization. A missing or inaccessible operation
+returns 404. The uncached response contains the proposed purchases, creation
+and optional submission times, and the pending-update state observed in the
+submission response, if reported. `observedPendingMarkerMatches` is true if
+that response's pending-update metadata contained the expected operation marker;
+false means an explicitly reported metadata object did not contain that marker
+or contained a different value. Null means the observation was unavailable or
+not applicable, including older requests, missing metadata, and responses without
+a pending update. This response-time observation can be stale and is not proof
+of payment, application, or causation. It excludes Stripe price, customer, item, and
+invoice identifiers. It does not retrieve current Stripe state: the observation
+may be stale, and neither a recorded response nor a missing response establishes
+whether the change applied, generated an invoice, or was paid. No endpoint
+currently creates these change records; this query is groundwork for the future
+workflow, not a way to submit or recover an operation.
+The same gate also enables
+`GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/changes/{operationId}/quantity-comparison`.
+After the same authorization checks, this reads the current test-mode Stripe
+subscription and a bounded first page of its items. `matchesBaseline` and
+`matchesProposed` compare aggregate price quantities with the saved pre-change
+and proposed totals. Either is null with `incompleteReason` set to `more-items`
+or `quantity-unavailable` if the page cannot be compared. The response includes
+the provider-reported pending-update state, when available, and `comparedAt`;
+the pending-update and item reads are separate and may not represent one atomic
+instant. The Stripe key must permit subscription retrieval and item listing.
+Provider calls are limited to 20 seconds. A match does **not** prove this
+operation caused the state, that an update applied, that an invoice was paid,
+or that any organization has an entitlement. The comparison never resolves or
+releases the journal operation.
+When a response is recorded, the journal can retain the pending-update state
+and latest-invoice field observed in that response, including whether either
+field was omitted. The latest invoice may predate the change; the observation
+does not prove an invoice was generated, paid, or related to the operation, and
+can become stale. Older submitted journal entries have unknown marker observations.
+An internal payer-scoped journal read retains the original request and observation
+for future recovery; the raw request data is not exposed by the status endpoint.
+An internal, unregistered test-mode Stripe submission primitive exists for future
+integration. It uses stable idempotency and canonical provider parameters with
+`pending_if_incomplete` and `always_invoice`, but it does not authorize users,
+journal requests, resolve uncertain outcomes, or guarantee an invoice, payment,
+or applied change. New version-two provider requests include a deterministic,
+non-secret `billing_change_operation` subscription metadata marker bound to the
+payer and operation IDs. Stripe supports metadata on pending updates from API
+version `2026-05-27.dahlia`; the installed SDK currently sends
+`2026-12-16.endive`. Revalidate this behavior and webhook versions before any
+SDK upgrade or deployment. Metadata is mutable and can be stale, absent, or
+overwritten: it is only a correlation aid, not proof of payment, application,
+or causation. See [Stripe's pending-update metadata change](https://docs.stripe.com/changelog/dahlia/2026-05-27/pending-subscription-update-metadata).
+The strict parser restores both version-one and version-two provider requests
+exactly for retries; version-one retries do not add or clear metadata.
+A separate internal version-one journal request binds that provider request to the
+recorded Checkout session, prior item identifiers, prices and quantities, and the
+server-resolved desired organization allocations. It verifies that the provider
+modifications match the saved basis and desired totals, and checks the payer,
+operation and subscription against the journal row during restoration. It does
+not itself authorize the caller, verify the Checkout association, or guarantee the
+provider basis remains current. Requests exceeding 16,000 UTF-16 characters are
+rejected. Future changes must retain support for both provider request versions and
+integrate the complete request with authorization and reconciliation before use.
+The existing preview uses a different proration
+policy and is not an exact quote for this submission. No endpoint invokes it.
+No snapshot allocates seats or grants entitlements.
+Unsupported events, including `invoice.upcoming`, `invoice.deleted`, and `charge.refunded`, remain
+in the inbox for future processing.
+
+Workers serialize each projection through a separate transaction-owned SQL
+application lock, including while waiting for Stripe. The worker handles the
+six projections sequentially; a slow provider call can delay the others.
+Transient database errors reported by the provider are logged without exception
+details and retried after five seconds with a fresh scope; other unexpected
+database errors stop the host and require investigation. This is not a
+production monitoring or recovery strategy.
+Provider calls are limited to 20
+seconds; failed attempts are retried after 30, 60, 120, and 240 seconds, then
+marked `failed` after the fifth failure. Invalid event or provider data and
+conflicting payer associations fail immediately. A failure is logged without
+payloads or credentials; `LastFailureCategory` on the inbox row records a
+non-sensitive diagnostic category. Non-transient database failures stop the host
+instead of silently acknowledging processing. A disposable SQL Server
+integration test verifies all six projections using a database user with `SELECT`
+on billing accounts and external operations, `SELECT` and `UPDATE` on the inbox,
+and `SELECT`, `INSERT`, and `UPDATE` on the six projection tables. It also verifies
+the application locks under that user. This does not cover the separate inbox
+receiver or other API operations, Azure SQL identities, migrations, or a full
+runtime permission review. Clock coordination, alerts,
+operational audit, throughput, and an automated recovery tool remain release
+requirements. Snapshots reference their last event, so do not delete inbox rows
+without an approved retention design.
+
+For **development test data only**, an authorized database operator can inspect
+failed records without selecting their sensitive payloads:
+
+```sql
+SELECT [Reference], [EventType], [AttemptCount], [LastFailureCategory]
+FROM [StripeWebhookEvents]
+WHERE [ProcessingState] = 'failed';
+```
+
+After investigating and correcting the cause, a database operator may retry a
+specific verified event using the same lock as its projection. Replace the
+placeholders with the exact event ID and `subscription`, `invoice`, `payment-intent`, `refund`, `dispute`, or `checkout`;
+this procedure does not provide an audit trail and is not a production
+recovery process.
+
+```sql
+DECLARE @eventId nvarchar(255) = N'evt_REPLACE_WITH_TEST_EVENT_ID';
+DECLARE @projection varchar(16) = 'subscription';
+DECLARE @lockResult int;
+IF @projection NOT IN ('subscription', 'invoice', 'payment-intent', 'refund', 'dispute', 'checkout')
+	THROW 50000, 'Invalid reconciliation projection.', 1;
+DECLARE @resource nvarchar(255) = CASE @projection
+	WHEN 'subscription' THEN N'Billing.SubscriptionReconciliation'
+	WHEN 'invoice' THEN N'Billing.InvoiceReconciliation'
+	WHEN 'payment-intent' THEN N'Billing.PaymentIntentReconciliation'
+	WHEN 'refund' THEN N'Billing.RefundReconciliation'
+	WHEN 'dispute' THEN N'Billing.DisputeReconciliation'
+	ELSE N'Billing.CheckoutCompletionReconciliation' END;
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+EXEC @lockResult = sys.sp_getapplock
+	@Resource = @resource, @LockMode = N'Exclusive',
+	@LockOwner = N'Transaction', @LockTimeout = 5000, @DbPrincipal = N'public';
+IF @lockResult < 0
+BEGIN
+	ROLLBACK TRANSACTION;
+	THROW 50001, 'Could not acquire the reconciliation lock.', 1;
+END;
+UPDATE [StripeWebhookEvents]
+SET [ProcessingState] = NULL, [AttemptCount] = 0, [NextAttemptAt] = NULL,
+	[LastFailureCategory] = NULL
+WHERE [Reference] = @eventId AND [ProcessingState] = 'failed' AND
+	((@projection = 'subscription' AND [EventType] COLLATE Latin1_General_100_BIN2 LIKE 'customer.subscription.%')
+	OR (@projection = 'invoice' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
+		('invoice.created', 'invoice.updated', 'invoice.finalized', 'invoice.finalization_failed', 'invoice.paid',
+		'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.payment_action_required', 'invoice.voided',
+		'invoice.marked_uncollectible'))
+	OR (@projection = 'payment-intent' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
+		('payment_intent.amount_capturable_updated', 'payment_intent.canceled', 'payment_intent.created',
+		'payment_intent.partially_funded', 'payment_intent.payment_failed', 'payment_intent.processing',
+		'payment_intent.requires_action', 'payment_intent.succeeded'))
+	OR (@projection = 'refund' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
+		('refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'))
+	OR (@projection = 'dispute' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
+		('charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed',
+		'charge.dispute.funds_withdrawn', 'charge.dispute.funds_reinstated'))
+	OR (@projection = 'checkout' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
+		('checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed')));
+IF @@ROWCOUNT <> 1
+BEGIN
+	ROLLBACK TRANSACTION;
+	THROW 50002, 'No matching failed event was found for this projection.', 1;
+END;
+COMMIT TRANSACTION;
+```
+
+Use .NET user secrets or environment variables for local connection strings
+and signing secrets; never commit them. Configure a trusted TLS edge and
+appropriate CORS before connecting a separate browser application. No CORS
+policy is enabled by default.
+
+## Documentation site
+
+With Python 3.11:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-docs.txt
+.\.venv\Scripts\zensical build --clean --strict
+.\.venv\Scripts\zensical serve
+```
+
+The GitHub Actions workflow builds and publishes this repository's Pages
+artifact. Configure the repository's Pages source to GitHub Actions. Its
+project Pages path normally follows the repository name, `billing-service`;
+this alone does not establish `https://docs.thedevdesk.com/billing/`. A shared
+site deployment or appropriate routing and DNS configuration is needed for that
+exact path without disrupting Identity. Do not commit generated `site/` files.

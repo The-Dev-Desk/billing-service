@@ -1,0 +1,36 @@
+[project]
+site_name = "The Dev Desk | Billing"
+site_description = "Documentation for The Dev Desk billing service"
+site_url = "https://the-dev-desk.github.io/billing-service/"
+repo_url = "https://github.com/The-Dev-Desk/billing-service/"
+repo_name = "The-Dev-Desk/billing-service"
+edit_uri = "edit/main/docs/"
+nav = [
+  { "Home" = "index.md" },
+  { "Architecture" = "billing/architecture.md" },
+  { "Contributing" = "billing/contributing.md" },
+]
+
+[project.theme]
+variant = "classic"
+font = false
+features = [
+  "navigation.top",
+  "search.highlight",
+  "search.suggest",
+  "content.code.copy",
+]
+
+[project.plugins.search]
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+"pymdownx.details" = {}
+"pymdownx.highlight" = {}
+"pymdownx.superfences" = {}
+
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
