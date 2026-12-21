@@ -99,6 +99,12 @@ appropriate managed secret store for deployed environments. The
 `dotnet user-secrets list` command prints secret values; do not include its
 output in logs, screenshots, issue reports, or chat.
 
+The project User Secrets ID is shared by checkouts of this repository under the
+same OS user account. Cloning does not copy secret values, but another checkout
+on the same account can read the existing store. Use separate OS accounts or
+explicitly isolated secure configuration for independent environments, and
+verify the target before enabling routes or running migrations.
+
 ## Optional development endpoints
 
 These routes are disabled by default and fail startup if enabled outside the
@@ -865,23 +871,62 @@ policy is enabled by default.
 
 `infra/terraform` contains an undeployed foundation for a separate Billing SQL
 database and an internal Container App. It expects an existing, appropriately
-secured SQL server, Container Apps environment, and registry. The server may be
+secured SQL server, Container Apps environment, and Key Vault. The server may be
 shared with Identity, but the Billing database must be separate. Review the
 server's Entra-only authentication, private networking, backups, registry access,
-and the environment's logging before using it. The registry ID and login server
-must identify the same registry, configured for registry-level RBAC.
+and the environment's logging before using it. Each clone must use resources
+its operator owns or is explicitly authorized to use; never copy another
+developer's subscription, state backend, secrets, or environment identifiers.
 
-The API uses a dedicated managed identity with registry-scoped `AcrPull` and a
-digest-pinned image. It runs in Production with account, webhook, and worker
+Like Identity's development configuration, the API pulls a digest-pinned GHCR
+image using a registry username and a versioned Key Vault password reference.
+Its dedicated managed identity receives `Key Vault Secrets User` scoped to that
+secret. Terraform never reads the password value; provision and rotate the
+credential separately, with least-privilege package access. Confirm the Key Vault
+uses Azure RBAC and is reachable from the Container Apps environment. It runs in
+Production with account, webhook, and worker
 features explicitly disabled; `/health` is liveness only. No API database access,
-secrets, public API routing, alerts, or deployment automation are wired. This is
+application secrets, public API routing, alerts, or deployment automation are wired. This is
 not a functional Billing deployment or a production release.
+
+Use the following shape for an ignored, access-controlled Terraform variable
+file. Replace every placeholder with resources and images you are authorized to
+use. Choose a separate Billing database and an explicit SKU after reviewing
+regional availability and costs. Use your own GitHub user or organization for
+`ghcr_owner`; for the migration workflow this must be the owner of the GitHub
+repository running that workflow. Publish images to that owner's GHCR packages.
+The password itself must not be a variable or committed to a file:
+
+```hcl
+subscription_id              = "<your-subscription-id>"
+resource_group_name          = "<your-existing-resource-group>"
+location                     = "<your-azure-region>"
+container_app_environment_id = "<your-existing-container-apps-environment-resource-id>"
+sql_server_id                = "<your-existing-sql-server-resource-id>"
+database_name                = "<your-separate-billing-database-name>"
+database_sku                 = "<your-reviewed-sql-database-sku>"
+api_name                     = "<your-billing-container-app-name>"
+identity_name                = "<your-billing-api-managed-identity-name>"
+ghcr_owner                   = "<your-lowercase-github-owner>"
+app_image                    = "ghcr.io/<your-lowercase-github-owner>/billing-api@sha256:<verified-64-character-digest>"
+
+development_registry = {
+  username                = "<github-package-reader>"
+  key_vault_id            = "<existing-key-vault-resource-id>"
+  password_secret_name    = "<registry-secret-name>"
+  password_secret_version = "<32-character-secret-version>"
+}
+```
 
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or
 run a migration. Before dispatching it from the current `main` commit, configure
 the `development-image-publish` GitHub environment to restrict deployments to
-protected branches and require at least one reviewer who cannot self-approve.
+protected branches and require at least one reviewer. Ensure `main` is protected
+and prevent administrative bypass where supported. For development, a
+configured reviewer may approve their own run; this does not provide independent
+review. Enable prevention of self-approval when an independent reviewer is
+available.
 The workflow requires `PUBLISH` confirmation and successful latest main-branch
 CI, migration-image, and Terraform checks for that commit. It rebuilds both
 images, tests those exact images, scans for fixable high and critical issues,
@@ -894,20 +939,6 @@ GitHub plans; verify [environment protection availability](https://docs.github.c
 before relying on this workflow. No registry or Azure deployment is performed
 by local tests.
 
-The manual **Publish development images** workflow can publish the API and
-migration images to GitHub Container Registry, but it does not deploy them or
-run a migration. Before dispatching it from the current `main` commit, configure
-the `development-image-publish` GitHub environment to restrict deployments to
-protected branches and require at least one reviewer who cannot self-approve.
-The workflow requires `PUBLISH` confirmation and successful latest main-branch
-CI, migration-image, and Terraform checks for that commit. It rebuilds both
-images, tests those exact images, scans for fixable high and critical issues,
-then publishes them and reports immutable digests in the job summary. If main
-moves during validation, dispatch again. A failure during publication may leave
-one image in the registry; a failed run is not an approved image pair. Review
-package access, retention, and current GitHub Container Registry charges before
-use. No registry or Azure deployment is performed by local tests.
-
 The backend follows Identity's Azure AD-authenticated remote-state pattern; use
 separate state and restricted access for each environment. Never commit backend
 configuration, state, variable files, credentials, or customer data. Applying
@@ -915,6 +946,32 @@ the configuration can incur Azure SQL, Container Apps, registry, networking, and
 monitoring charges, including for shared resources. Review current prices and
 obtain explicit approval before provisioning. `prevent_destroy` protects the
 database while its resource configuration remains present, but is not a backup.
+
+### Review the development plan and costs
+
+Before provisioning or changing Azure resources, review the actual plan and
+estimated recurring and one-time costs with the resource owner and obtain
+explicit approval. Do not treat the mocked tests as a plan. Keep plan files,
+state, resource identifiers, and environment-specific estimates in an
+access-controlled location; do not commit them or post them in public chat.
+
+Review at least:
+
+- The separate Billing database SKU, expected compute and storage, backup
+  retention, restore requirements, and regional pricing. Verify any serverless
+  pause settings rather than assuming that a database scales to zero.
+- The Container App and optional migration job's compute and execution usage,
+  plus the shared environment's capacity, logging, networking, and monitoring.
+- Key Vault operations, registry storage and transfer, state storage, and any
+  effects or charges on shared Identity resources.
+- The exact resources and role assignments to be created or changed, existing
+  resource dependencies, permissions, and any unexpected replacement or
+  destruction. Resolve unexpected changes before approval; database
+  `prevent_destroy` is not a substitute for a tested restore.
+
+Use the account's current prices, region, contract, and expected usage for the
+estimate. The current foundation is billing-disabled and lacks API database
+access; approving it would not sign off a working Billing deployment.
 
 Validate locally without authenticating to Azure or provisioning resources:
 
@@ -933,7 +990,7 @@ The separate CI workflow runs the same checks without Azure credentials.
 
 The optional `migration_job` Terraform input defaults to `null`. When explicitly
 configured, it defines a manual Container Apps job, a separate user-assigned
-identity, and a registry-scoped `AcrPull` assignment. It does **not** create a
+identity, and secret-scoped `Key Vault Secrets User` access for GHCR. It does **not** create a
 SQL user, grant database permissions, start a migration, or approve a release.
 The job has one replica, no automatic retries, and no command overrides. The
 SQL connection uses the migration identity, encryption, and the Billing database;
@@ -948,13 +1005,12 @@ uncommitted, access-controlled variable file using this shape:
 migration_job = {
   name          = "billing-migrate"
   identity_name = "billing-migration-identity"
-  image         = "<your-registry>.azurecr.io/billing/migrate@sha256:<verified-64-character-digest>"
+  image         = "ghcr.io/<your-lowercase-github-owner>/billing-migrate@sha256:<verified-64-character-digest>"
 }
 ```
 
 Before enabling it, ensure the exact reviewed migration image is available in
-the configured ACR and verify its digest and source revision. The separate image
-publication process does not automatically copy images to ACR. Review the plan,
+GHCR and verify its digest and source revision. Review the plan,
 the migration, SQL networking and Entra configuration, then provision the
 identity's database user and only the permissions needed by the reviewed
 migration. Keep those permissions separate from the API identity and restrict
@@ -966,11 +1022,13 @@ The manual `Migrate development database` workflow runs only on current `main`
 and uses the `development-migration` GitHub environment. Before enabling it:
 
 1. Configure that environment with at least one individually named required
-   reviewer (team-only reviewers are insufficient), prevent self-approval and
-   administrative bypass where supported, and restrict its deployment branches
-   to `main`. Verify these protections are enforced by the repository's GitHub
-   plan. Restrict changes to the workflow, environment, repository variables,
-   and its credentials to trusted administrators.
+   reviewer (team-only reviewers are insufficient), prevent administrative
+   bypass where supported, and restrict its deployment branches to `main`.
+   Self-approval is permitted for development but does not provide independent
+   review; prevent it when an independent reviewer becomes available. Verify
+   these protections are enforced by the repository's GitHub plan. Restrict
+   changes to the workflow, environment, repository variables, and its
+   credentials to trusted administrators.
 2. Configure environment secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
    `AZURE_SUBSCRIPTION_ID` for a dedicated GitHub OIDC identity. Its federated
    credential must be restricted to this repository and environment. Scope its
@@ -981,23 +1039,22 @@ and uses the `development-migration` GitHub environment. Before enabling it:
    to the job's available identities and secrets even without job write access.
    The workflow sends no overrides, but its OIDC identity must be trusted not to
    bypass it. Do not grant permissions as part of running this workflow.
-3. Independently review the migration and a verified restorable backup. Verify
-   that the exact ACR digest is present and is the trusted migration image for
-	  the current `main` commit. The image publication workflow in PR #22 publishes
-   to GHCR, not ACR: it does not transfer the image or establish its ACR
-   provenance. Neither a digest nor an image revision label alone proves build
-   provenance. Until a trustworthy independent verification of publication,
-   transfer and revision is available, **do not run this workflow**.
-4. Independently inspect the complete job configuration in a secure context,
+3. Review the migration and a verified restorable backup. Verify
+	  that the exact GHCR digest is present and is the trusted migration image for
+	  the current `main` commit. Neither a digest nor an image revision label alone
+   proves build provenance. Until a trustworthy independent verification of
+   publication and revision is available, **do not run this workflow**.
+4. Inspect the complete job configuration in a secure context,
 	  including its SQL target, environment, registry, managed identity,
    and image. Confirm its identity is separate from the API identity and has
-	  only the reviewed database permissions. The gate rejects job secrets and
-   requires the foundation's 1,800-second replica timeout. Set environment variables
+	  only the reviewed database permissions. The gate permits exactly one
+   versioned Key Vault registry secret reference and requires the foundation's
+   1,800-second replica timeout. Set environment variables
    `MIGRATION_RESOURCE_GROUP`, `MIGRATION_JOB_NAME`,
    `MIGRATION_IDENTITY_RESOURCE_ID`, `MIGRATION_TRUSTED_IMAGE`, and
    `MIGRATION_TRUSTED_REVISION` to the reviewed values. The revision is the
    full lowercase current main commit SHA; the image must be the full lowercase
-   `<registry>.azurecr.io/billing/migrate@sha256:<digest>` reference.
+	  `ghcr.io/<your-lowercase-github-owner>/billing-migrate@sha256:<digest>` reference.
 5. After reviewing the job, compute its configuration fingerprint with the
    following read-only PowerShell commands in a secure operator session. They
    print only the hash, not the job configuration; do not enable shell tracing
@@ -1028,9 +1085,9 @@ managed access controls and an operator procedure. Also exclude other migration
 mechanisms against the same database. If any prerequisite cannot be established,
 do not run.
 
-Dispatch the workflow on `main`, provide the exact trusted ACR digest and enter
+Dispatch the workflow on `main`, provide the exact trusted GHCR digest and enter
 `APPLY` only after review and backup confirmation; a configured individual
-reviewer other than the requester must approve the environment. The script
+reviewer must approve the environment and may be the requester. The script
 requires that recorded approval for the current run. Re-runs are rejected:
 dispatch a new run for a fresh approval because GitHub review history is not
 scoped to an attempt. The script rechecks main, the reviewer configuration,
@@ -1044,7 +1101,7 @@ local, credential-free gate checks with `pwsh -NoProfile -File
 scripts/test-dev-migration.ps1`.
 
 The Terraform and workflow tests are mocked. GitHub environment protections,
-image provenance and transfer, managed-identity SQL authentication, the job,
+image provenance, managed-identity SQL authentication, the job,
 its permissions, networking, registry access, and migration execution have not
 been verified in their real environments. The resource can incur Container
 Apps, registry, SQL, networking, and monitoring charges when provisioned or run.

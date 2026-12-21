@@ -3,8 +3,18 @@ variable "subscription_id" {
   type        = string
 }
 
+variable "ghcr_owner" {
+  description = "Lowercase GitHub user or organization that publishes this clone's Billing images."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$", var.ghcr_owner)) && !strcontains(var.ghcr_owner, "--")
+    error_message = "Provide the lowercase GitHub user or organization that owns the Billing packages."
+  }
+}
+
 variable "migration_job" {
-  description = "Optional manual migration job; the immutable image must already exist in the configured ACR."
+  description = "Optional manual migration job; the immutable image must already exist in GHCR."
   type = object({
     name          = string
     identity_name = string
@@ -18,10 +28,10 @@ variable "migration_job" {
       !strcontains(var.migration_job.name, "--") &&
       can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{1,126}[A-Za-z0-9_]$", var.migration_job.identity_name)) &&
       lower(var.migration_job.identity_name) != lower(var.identity_name) &&
-      can(regex("^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$", var.migration_job.image)) &&
-      startswith(var.migration_job.image, "${var.container_registry_server}/")
+      can(regex("^ghcr[.]io/[a-z0-9-]+/billing-migrate@sha256:[a-f0-9]{64}$", var.migration_job.image)) &&
+      startswith(var.migration_job.image, "ghcr.io/${var.ghcr_owner}/billing-migrate@sha256:")
     )
-    error_message = "Use distinct valid job and identity names and an immutable migration image in the configured registry."
+    error_message = "Use distinct valid job and identity names and an immutable Billing migration image in GHCR."
   }
 }
 
@@ -40,30 +50,36 @@ variable "container_app_environment_id" {
   type        = string
 }
 
-variable "container_registry_id" {
-  description = "Existing Azure Container Registry resource ID using registry-level RBAC."
-  type        = string
-}
-
-variable "container_registry_server" {
-  description = "Login server of the same Azure Container Registry."
-  type        = string
+variable "development_registry" {
+  description = "GHCR username and versioned Key Vault secret reference. The password value is never a Terraform input."
+  type = object({
+    username                = string
+    key_vault_id            = string
+    password_secret_name    = string
+    password_secret_version = string
+  })
 
   validation {
-    condition     = can(regex("^[a-z0-9][a-z0-9.-]*$", var.container_registry_server))
-    error_message = "The registry server must be a lowercase hostname without a scheme or path."
+    condition = (
+      length(trimspace(var.development_registry.username)) > 0 &&
+      var.development_registry.username == trimspace(var.development_registry.username) &&
+      can(regex("^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft[.]keyvault/vaults/[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$", lower(var.development_registry.key_vault_id))) &&
+      can(regex("^[a-zA-Z0-9-]+$", var.development_registry.password_secret_name)) &&
+      can(regex("^[a-fA-F0-9]{32}$", var.development_registry.password_secret_version))
+    )
+    error_message = "Provide a GHCR username, Key Vault resource ID, secret name, and explicit 32-character secret version."
   }
 }
 
 variable "app_image" {
-  description = "Billing API image in the configured registry, pinned by SHA-256 digest."
+  description = "Billing API image in GHCR, pinned by SHA-256 digest."
   type        = string
 
   validation {
-    condition = can(regex("^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$", var.app_image)) && startswith(
-      var.app_image, "${var.container_registry_server}/"
+    condition = can(regex("^ghcr[.]io/[a-z0-9-]+/billing-api@sha256:[a-f0-9]{64}$", var.app_image)) && startswith(
+      var.app_image, "ghcr.io/${var.ghcr_owner}/billing-api@sha256:"
     )
-    error_message = "The API image must be in the configured registry and pinned by a lowercase SHA-256 digest."
+    error_message = "The API image must be the Billing GHCR package pinned by a lowercase SHA-256 digest."
   }
 }
 

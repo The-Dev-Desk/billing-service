@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Independently reviewed immutable ACR migration image
+        description: Reviewed immutable GHCR migration image
         required: true
         type: string
       confirmation:

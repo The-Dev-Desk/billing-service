@@ -1,12 +1,17 @@
+locals {
+  registry_secret_scope = "${var.development_registry.key_vault_id}/secrets/${var.development_registry.password_secret_name}"
+  registry_secret_url   = "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net/secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
+}
+
 resource "azurerm_user_assigned_identity" "api" {
   name                = var.identity_name
   resource_group_name = var.resource_group_name
   location            = var.location
 }
 
-resource "azurerm_role_assignment" "registry_pull" {
-  scope                = var.container_registry_id
-  role_definition_name = "AcrPull"
+resource "azurerm_role_assignment" "registry_secret" {
+  scope                = local.registry_secret_scope
+  role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.api.principal_id
 }
 
@@ -22,8 +27,15 @@ resource "azurerm_container_app" "api" {
   }
 
   registry {
-    server   = var.container_registry_server
-    identity = azurerm_user_assigned_identity.api.id
+    server               = "ghcr.io"
+    username             = var.development_registry.username
+    password_secret_name = "registry-password"
+  }
+
+  secret {
+    name                = "registry-password"
+    identity            = azurerm_user_assigned_identity.api.id
+    key_vault_secret_id = local.registry_secret_url
   }
 
   ingress {
@@ -73,5 +85,5 @@ resource "azurerm_container_app" "api" {
     }
   }
 
-  depends_on = [azurerm_role_assignment.registry_pull]
+  depends_on = [azurerm_role_assignment.registry_secret]
 }

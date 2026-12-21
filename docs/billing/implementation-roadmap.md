@@ -5,11 +5,12 @@ status and verification evidence as work progresses. A completed phase must be
 implemented and verified; a successful build or an accepted webhook alone does
 not establish that a billing workflow is complete.
 
-The client application is out of scope. Use Stripe for prices, billing
-calculations, payments, invoices, and supported hosted self-service. Billing
-owns payer authorization, organization and user seat allocation, and reliable
-coordination with Stripe and Identity. Do not retain legacy behavior solely for
-backward compatibility: the service has not been deployed.
+The subscription and billing UI is planned in Identity's existing web
+application, not in this repository. Use Stripe for prices, billing calculations,
+payments, invoices, and supported hosted self-service. Billing owns payer
+authorization, organization and user seat allocation, and reliable coordination
+with Stripe and Identity. Do not retain legacy behavior solely for backward
+compatibility: the service has not been deployed.
 
 | Phase | Status | Completion criteria |
 | --- | --- | --- |
@@ -19,7 +20,84 @@ backward compatibility: the service has not been deployed.
 | 4. Subscription changes | In progress | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. Sandbox provider observations are recorded in the [sandbox guide](stripe-sandbox.md); the Billing mutation remains unimplemented. |
 | 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
 | 6. Release hardening | In progress | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. Customer and hosted-session creation and Checkout reads have bounded Stripe request deadlines; the remaining hardening is outstanding. |
-| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. A migration image is smoke-tested against disposable SQL; an approved deployment workflow and actual Azure validation remain outstanding. |
+| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and API contracts. A migration image is smoke-tested against disposable SQL; an approved deployment workflow and actual Azure validation remain outstanding. |
+| 8. Identity subscription UI | In progress | Implement and test Billing integration in Identity's web application; verify the authorized sandbox lifecycle without weakening MFA. |
+
+## Identity web integration plan
+
+The existing Identity account navigation has a **Subscriptions** placeholder.
+Keep that label initially and use that page for billing and subscription
+management; revisit the label if usability testing shows that people cannot
+find invoices or payment settings. The implementation belongs in the Identity
+repository and should follow its React, Material UI, React Query, routing,
+accessibility, and test conventions.
+
+The Identity working tree now has an opt-in, Vite-only experiment for
+selecting an owned organization, discovering or explicitly setting up its
+payer, linking other owned organizations, reading subscription statuses and
+invoices, initiating a single-module test-mode Checkout, and opening restricted
+payment-method and cancellation portal sessions through a separate local
+proxy. It does not grant access or configure a deployed proxy. The real
+authenticated flow remains unverified. An optional read shows the recorded
+Checkout session's point-in-time provider and payment statuses; it does not
+establish reconciliation or access.
+
+1. Define the payer journey and API contracts: select an authorized
+   organization, discover or create its billing account, link other authorized
+   organizations, and handle missing, forbidden, unavailable, and empty states.
+   The Billing API, not the UI, remains the authority for payer and
+   organization access. Do not assume every organization member is an owner.
+2. Design a dedicated same-origin Billing proxy route for both Vite and the
+   deployed web server. Identity currently sends `/v1` to its own API; Billing
+   must not accidentally be routed there. Keep upstreams fixed and trusted,
+   verify TLS and forwarded HTTPS behavior, and test path rewriting, failure,
+   and isolation without making an open proxy. Review reachability to Billing's
+   internal app and any proposed infrastructure changes before deployment.
+3. Implement a typed Billing client and screens for the capabilities actually
+   enabled: account and organization association, module selection, Checkout,
+   subscription and invoice views, payment-method update, and cancellation.
+   Follow Identity's token, error, loading, pagination, and cache-clearing
+   patterns; validate the token audience and client authorization with both
+   APIs. Keep tokens out of URLs and persistent browser storage. Never put
+   Stripe credentials in the browser. The current module catalog returns codes,
+   not a priced product catalog; define and implement a trustworthy display
+   contract before showing prices.
+4. Make unavailable and incomplete capabilities explicit. Do not offer
+   subscription changes or enforceable seat management until their backend
+   workflows are implemented and reconciled. A Checkout redirect, webhook
+   acknowledgement, preview, or journal status is not proof of payment,
+   entitlement, or a completed change. Handle ambiguous outcomes and retries
+   according to the API's idempotency contracts, without creating duplicate
+   purchases.
+5. Add focused mocked client, component, navigation, accessibility, and proxy
+   tests, including non-owner access, expired authentication, Billing's
+   `mfa-required` response, provider failures, and interrupted hosted flows.
+   Run Identity's existing lint, test, build, and relevant proxy checks. Mocked
+   tests and browser previews can proceed without enabling Auth0 MFA.
+6. Only when the operator chooses to enable recent MFA for an authorized test
+   user, verify in a browser the Billing-created Checkout, payment-method
+   update, cancellation, signed webhook delivery, and successful reconciliation
+   against a dedicated sandbox. Test the MFA-required path without bypassing the
+   server check. Neither the UI nor the local or Azure lifecycle is signed off
+   until the real flows and their prerequisites have been verified.
+
+For deployment, follow Identity's separate protected migration and application
+deployment stages, with appropriately scoped OIDC and managed identities,
+reviewed immutable GHCR images, and verified backups. Keep the current Billing
+approval gates intact. Review the actual plan, shared-resource impact, and costs
+before changing Azure; a disabled foundation alone is not a functional Billing
+deployment.
+
+The experimental initial Checkout UI keeps the operation and purchase
+parameters in tab-scoped storage for same-tab retries and blocks resumption
+when a recorded proposal does not match. This is not cross-device recovery:
+closing the tab or losing its storage requires operator reconciliation. A
+missing proposal or session is not proof that a provider session does not
+exist; do not start a different purchase while the outcome is uncertain.
+Replacement attempts and multi-item purchases are not offered. The catalog
+provides codes rather than prices, so the UI directs users to review prices in
+Stripe. Do not present the incomplete workflow as ready until recovery and the
+real authenticated lifecycle are verified.
 
 ## Current state and next steps
 
@@ -126,21 +204,23 @@ backward compatibility: the service has not been deployed.
   proration behavior. An isolated sandbox test confirmed the preview does not
   itself modify the subscription or latest invoice. The estimate is not a
   guaranteed immediate charge or a reservation.
-- Next, use an authorized Identity test user with recent MFA and an organization
-  to verify a real Billing-created Checkout, payment-method update, cancellation,
-  and successful reconciliation. Do not alter another process or delete an
-  existing database to perform these tests.
+- Full local lifecycle sign-off is deferred until an authorized Identity test
+  user can complete recent MFA. At that point, verify a real Billing-created
+  Checkout, payment-method update, cancellation, and successful reconciliation.
+  Continue automated tests and non-mutating preparation in the meantime; do not
+  bypass the MFA requirement, alter another process, or delete an existing
+  database to perform these tests.
 - Identity's reference infrastructure uses Terraform with separate environment
   state, managed identities and Key Vault, and GitHub Actions OIDC with protected
   deployment environments. Database migration is a separately approved workflow.
   Treat those files as patterns, not proof that Billing infrastructure is deployed.
 - An optional, manual Terraform migration job uses a separate managed identity,
-  an ACR digest, one replica, and no automatic retries. A manually approved
-  workflow checks a separately trusted image and job configuration, but cannot
-  establish image provenance or serialize external Azure actors. SQL user
-  provisioning, actual GitHub protections, image transfer and provenance, and
-  real Azure validation remain outstanding; the job is disabled by default and
-  has not run in Azure.
+  a GHCR digest and versioned Key Vault registry credential, one replica, and no
+  automatic retries. A manually approved workflow checks a separately trusted
+  image and job configuration, but cannot establish image provenance or
+  serialize external Azure actors. SQL user provisioning, actual GitHub
+  protections, image provenance, and real Azure validation remain outstanding;
+  the job is disabled by default and has not run in Azure.
 - [Pull request #3](https://github.com/The-Dev-Desk/billing-service/pull/3)
   added a container CI build and smoke test. Terraform, Azure deployment, and
   the rest of phase 7 remain incomplete.

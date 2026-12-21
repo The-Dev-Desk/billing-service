@@ -3,7 +3,8 @@
 A .NET minimal API foundation for managing subscriptions to The Dev Desk SaaS
 products. The intended payment provider is Stripe; the service is organized
 around the existing API, application, domain, and infrastructure projects.
-There is no client application in this repository.
+There is no client application in this repository; billing and subscription UI
+work is planned for Identity's existing web application.
 
 > **Not production-ready.** A Stripe adapter and SQL persistence foundation
 > exist, including opt-in test-mode Checkout, payment-method update, subscription,
@@ -54,3 +55,5 @@ guide for build and hosting instructions and the undeployed Azure foundation.
 Do not commit credentials, API keys, webhook signing secrets, real customer
 information, or database credentials. Use .NET user secrets for local
 sensitive configuration and a managed secret store for deployed environments.
+Each clone must use its own authorized Identity, Stripe sandbox, databases, and
+Azure resources; do not reuse another developer's environment or identifiers.
