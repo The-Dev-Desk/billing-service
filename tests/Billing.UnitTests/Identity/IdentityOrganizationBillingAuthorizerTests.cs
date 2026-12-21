@@ -283,15 +283,19 @@ public sealed class IdentityOrganizationBillingAuthorizerTests
     [Theory]
     [InlineData("unexpected")]
     [InlineData("duplicate")]
+    [InlineData("duplicate-membership")]
     [InlineData("missing-cursor")]
     public async Task FindExistingMemberships_RejectsInvalidPage(string variant)
     {
         var user = Guid.NewGuid();
+        var otherUser = Guid.NewGuid();
         var memberUser = variant == "unexpected" ? Guid.NewGuid() : user;
-        var item = $"{{\"id\":\"{Guid.NewGuid():D}\",\"userId\":\"{memberUser:D}\",\"role\":\"Member\",\"isActive\":true,\"version\":1}}";
+        var membershipId = Guid.NewGuid();
+        var item = $"{{\"id\":\"{membershipId:D}\",\"userId\":\"{memberUser:D}\",\"role\":\"Member\",\"isActive\":true,\"version\":1}}";
         var body = variant switch
         {
             "duplicate" => $"{{\"items\":[{item},{item}],\"nextCursor\":null}}",
+            "duplicate-membership" => $"{{\"items\":[{item},{{\"id\":\"{membershipId:D}\",\"userId\":\"{otherUser:D}\",\"role\":\"Member\",\"isActive\":true,\"version\":1}}],\"nextCursor\":null}}",
             "missing-cursor" => $"{{\"items\":[{item}]}}",
             _ => $"{{\"items\":[{item}],\"nextCursor\":null}}"
         };
@@ -299,7 +303,7 @@ public sealed class IdentityOrganizationBillingAuthorizerTests
         using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler);
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            authorizer.FindExistingMembershipIdsAsync(Guid.NewGuid(), [user], "test.access.token", CancellationToken.None));
+            authorizer.FindExistingMembershipIdsAsync(Guid.NewGuid(), [user, otherUser], "test.access.token", CancellationToken.None));
     }
 
     /// <summary>Denies missing or inaccessible tenant users.</summary>

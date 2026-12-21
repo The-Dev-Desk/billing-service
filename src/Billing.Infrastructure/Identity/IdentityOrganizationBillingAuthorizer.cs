@@ -142,7 +142,8 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
         if (page.Items is null || page.Items.Length > userIds.Count || page.NextCursor.ValueKind != JsonValueKind.Null ||
             page.Items.Any(item => item is null || item.Id == Guid.Empty || !userIds.Contains(item.UserId) || item.IsActive is null ||
                 item.Version is null or < 0 || string.IsNullOrWhiteSpace(item.Role)) ||
-            page.Items.Select(item => item!.UserId).Distinct().Count() != page.Items.Length)
+            page.Items.Select(item => item!.UserId).Distinct().Count() != page.Items.Length ||
+            page.Items.Select(item => item!.Id).Distinct().Count() != page.Items.Length)
             throw new InvalidDataException("Identity returned an invalid membership page.");
         return page.Items.Select(item => item!).ToArray();
     }
