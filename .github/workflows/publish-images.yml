@@ -1,0 +1,75 @@
+name: Publish development images
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Enter PUBLISH to publish the tested images for the current main commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: development-image-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: development-image-publish
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Verify approval, main, and required checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        shell: bash
+        run: bash scripts/verify-image-publication.sh
+      - name: Build release images
+        id: images
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull --no-cache --file src/Billing.Api/Dockerfile --tag billing-api:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          docker build --pull --no-cache --file infra/Dockerfile.migrate --tag billing-migrate:release --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          echo "api=$(docker image inspect billing-api:release --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+          echo "migrate=$(docker image inspect billing-migrate:release --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+      - name: Test release images
+        run: |
+          bash scripts/test-api-image.sh billing-api:release
+          bash scripts/test-migration-image.sh billing-migrate:release
+      - name: Scan release API image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: billing-api:release
+          version: v0.76.1
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'true'
+          exit-code: '1'
+      - name: Scan release migration image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: billing-migrate:release
+          version: v0.76.1
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'true'
+          exit-code: '1'
+      - name: Publish tested images by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API_IMAGE_ID: ${{ steps.images.outputs.api }}
+          MIGRATE_IMAGE_ID: ${{ steps.images.outputs.migrate }}
+        shell: bash
+        run: bash scripts/publish-development-images.sh
