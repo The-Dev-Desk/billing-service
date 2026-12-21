@@ -12,6 +12,7 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     private const int MaximumResponseBytes = 16384;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly HttpClient client;
+    private readonly TimeSpan requestTimeout;
 
     /// <summary>Creates an authorizer for a trusted HTTPS Identity origin.</summary>
     /// <param name="identityOrigin">The configured Identity API origin, without a path.</param>
@@ -24,11 +25,15 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     /// <summary>Creates an authorizer with an explicit request handler for isolated tests.</summary>
     /// <param name="identityOrigin">The configured Identity API origin.</param>
     /// <param name="handler">The owned HTTP handler, which must not follow redirects.</param>
-    internal IdentityOrganizationBillingAuthorizer(Uri identityOrigin, HttpMessageHandler handler)
+    /// <param name="requestTimeout">An optional overall timeout for isolated tests.</param>
+    internal IdentityOrganizationBillingAuthorizer(Uri identityOrigin, HttpMessageHandler handler, TimeSpan? requestTimeout = null)
     {
         ValidateOrigin(identityOrigin);
         ArgumentNullException.ThrowIfNull(handler);
-        client = new HttpClient(handler) { BaseAddress = identityOrigin, Timeout = TimeSpan.FromSeconds(15) };
+        this.requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(15);
+        if (this.requestTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(requestTimeout));
+        client = new HttpClient(handler) { BaseAddress = identityOrigin, Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static SocketsHttpHandler CreateHandler(Uri identityOrigin)
@@ -53,6 +58,9 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
         if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 16384 || accessToken.Any(char.IsWhiteSpace) || accessToken.Any(char.IsControl))
             throw new ArgumentException("A valid bearer token is required.", nameof(accessToken));
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(requestTimeout);
+        cancellationToken = timeout.Token;
         using var tenantRequest = Request($"v1/organizations/{organizationId:D}", accessToken);
         tenantRequest.Headers.Add("X-Tenant-Id", organizationId.ToString("D"));
         using var tenantResponse = await client.SendAsync(tenantRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);

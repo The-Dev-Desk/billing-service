@@ -84,6 +84,40 @@ public sealed class IdentityOrganizationBillingAuthorizerTests
         await Assert.ThrowsAsync<InvalidDataException>(() => authorizer.IsOwnerWithTenantAccessAsync(Guid.NewGuid(), "test.access.token", CancellationToken.None));
     }
 
+    /// <summary>Bounds a stalled Identity response body as part of the authorization operation.</summary>
+    [Fact]
+    public async Task IsOwner_TimesOutWhileReadingResponseBody()
+    {
+        using var stream = new BlockingStream();
+        using var handler = new RecordingHandler(Response(HttpStatusCode.OK, "{}"),
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) });
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler, TimeSpan.FromSeconds(1));
+        using var maximum = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            authorizer.IsOwnerWithTenantAccessAsync(Guid.NewGuid(), "test.access.token", maximum.Token));
+
+        Assert.True(stream.ReadStarted.Task.IsCompleted);
+        Assert.False(maximum.IsCancellationRequested);
+    }
+
+    /// <summary>Propagates caller cancellation while reading the Identity response body.</summary>
+    [Fact]
+    public async Task IsOwner_CancelsWhileReadingResponseBody()
+    {
+        using var stream = new BlockingStream();
+        using var handler = new RecordingHandler(Response(HttpStatusCode.OK, "{}"),
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) });
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler, TimeSpan.FromSeconds(10));
+        using var cancellation = new CancellationTokenSource();
+
+        var authorization = authorizer.IsOwnerWithTenantAccessAsync(Guid.NewGuid(), "test.access.token", cancellation.Token);
+        await stream.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => authorization);
+    }
+
     /// <summary>Rejects unsafe Identity origins before sending any token.</summary>
     /// <param name="origin">The origin to reject.</param>
     [Theory]
@@ -100,6 +134,28 @@ public sealed class IdentityOrganizationBillingAuthorizerTests
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json")
     };
+
+    private sealed class BlockingStream : Stream
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
 
     private sealed class RecordingHandler(params HttpResponseMessage[] responses) : HttpMessageHandler
     {

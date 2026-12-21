@@ -72,7 +72,9 @@ An owner of both organizations can discover the existing payer from either
 linked organization without creating a new account.
 The service validates bearer tokens and recent MFA evidence and asks Identity
 for current tenant access and owner status; it does not trust a submitted
-organization ID as authorization. The Identity checks are separate HTTP
+organization ID as authorization. The two Identity checks and response-body
+reads share a 15-second timeout; an upstream timeout returns an unavailable
+response rather than granting access. The Identity checks are separate HTTP
 requests, not an atomic transaction with a Billing mutation. Production needs a
 reviewed cross-service authorization and revocation model, durable audit, and
 database controls before these endpoints can be enabled outside Development.

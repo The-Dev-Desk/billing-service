@@ -38,6 +38,10 @@ backward compatibility: the service has not been deployed.
 - A real Checkout payment and a complete portal lifecycle have not been
   verified. Subscription changes, seat enforcement, and entitlement handling are
   not implemented. Routes remain Development-only and test-mode-only.
+- As an initial phase 6 hardening step, Identity's tenant and owner checks now
+  share a 15-second deadline that also covers reading the response body. Tests
+  cover stalled responses and caller cancellation. This does not resolve the
+  cross-service authorization and revocation races.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an
