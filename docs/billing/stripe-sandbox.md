@@ -237,10 +237,20 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
 - Paying that pending test invoice with the successful test payment method
   cleared the pending update, applied the quantity, and placed the marker in
   the subscription metadata.
+- In a subsequent test of the same scenarios, the Events API returned an
+  `invoice.created` event carrying the submission idempotency key for each
+  change, and a `customer.subscription.updated` event carrying the key for
+  the paid change. After recovery, it also returned `invoice.paid` and
+  `customer.subscription.pending_update_applied` events. In that run, the
+  applied event did not carry the original submission key.
 
 These observations do not prove that a later operation was authorized, paid,
 or caused by Billing. Metadata is mutable and provider state can change. They
-do not test the Billing API's mutation, Checkout, portal, webhook processing,
+are not a guarantee of event correlation, ordering, delivery, or timing in other
+scenarios. A request key alone is not sufficient to release a journal fence or
+grant access; even a pending update being applied does not always prove payment.
+The test queries the Events API, not Billing's signed webhook receiver. These
+observations do not test the Billing API's mutation, Checkout, portal, webhook processing,
 or entitlement enforcement, all of which still require their own end-to-end
 verification. Synthetic customers were deleted after the tests; Stripe can
 retain associated test invoices or other sandbox artifacts. Stripe documents
@@ -250,8 +260,11 @@ reproducing a failed charge on an existing subscription.
 
 An opt-in integration test exercises Billing's invoice preview and existing,
 unexposed Stripe change submitter against the sandbox, including the same paid,
-declined, and recovered paths. It is skipped in ordinary builds and CI. Before test discovery,
-provide these process-level environment variables through a trusted local method:
+declined, and recovered paths and bounded polling for the observed events. The
+test fails if its recent, account-wide event page exceeds 100 results or the
+events are not visible within the polling window; use a quiet dedicated sandbox.
+It is skipped in ordinary builds and CI. Before test discovery, provide these
+process-level environment variables through a trusted local method:
 
 - `BILLING_STRIPE_SANDBOX_TESTS`: `true` to opt in.
 - `BILLING_STRIPE_SANDBOX_KEY`: a full `sk_test_` key for a dedicated sandbox.
