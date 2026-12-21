@@ -6,11 +6,11 @@ resource "azurerm_user_assigned_identity" "migration" {
   location            = var.location
 }
 
-resource "azurerm_role_assignment" "migration_registry_pull" {
+resource "azurerm_role_assignment" "migration_registry_secret" {
   count = var.migration_job == null ? 0 : 1
 
-  scope                = var.container_registry_id
-  role_definition_name = "AcrPull"
+  scope                = local.registry_secret_scope
+  role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.migration[0].principal_id
 }
 
@@ -35,8 +35,15 @@ resource "azurerm_container_app_job" "migration" {
   }
 
   registry {
-    server   = var.container_registry_server
-    identity = azurerm_user_assigned_identity.migration[0].id
+    server               = "ghcr.io"
+    username             = var.development_registry.username
+    password_secret_name = "registry-password"
+  }
+
+  secret {
+    name                = "registry-password"
+    identity            = azurerm_user_assigned_identity.migration[0].id
+    key_vault_secret_id = local.registry_secret_url
   }
 
   template {
@@ -65,5 +72,5 @@ resource "azurerm_container_app_job" "migration" {
     }
   }
 
-  depends_on = [azurerm_role_assignment.migration_registry_pull]
+  depends_on = [azurerm_role_assignment.migration_registry_secret]
 }

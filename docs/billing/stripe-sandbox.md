@@ -22,7 +22,7 @@ which documents the Identity, SQL, endpoint, and security prerequisites.
   codes are product decisions. Choose and review those before creating prices;
   the API does not validate commercial correctness, tax, or entitlement rules.
 - The server uses a test-mode secret or restricted key. The API does not need
-  a publishable key because it has no browser client.
+  a publishable key for its hosted Checkout and portal flows.
 - The webhook receiver expects signed test-mode events at
   `/v1/webhooks/stripe`. Stripe needs a publicly reachable HTTPS URL; it cannot
   deliver events directly to localhost. An HTTP 200 confirms inbox storage,
@@ -43,14 +43,13 @@ which documents the Identity, SQL, endpoint, and security prerequisites.
    quantity as seats. These are examples, not recommendations for real
    pricing.
 
-   | Product | Price | Module code | Price ID in this sandbox |
-   | --- | ---: | --- | --- |
-   | Reports - Sandbox | $10.00 USD/month | `reports` | `price_1Uox7CK3mjtdVYzQBTfLVhbo` |
-   | Dashboard - Sandbox | $15.00 USD/month | `dashboard` | `price_1Uox8tK3mjtdVYzQA2WjcrP4` |
+   | Product | Price | Module code |
+   | --- | ---: | --- |
+   | Reports - Sandbox | $10.00 USD/month | `reports` |
+   | Dashboard - Sandbox | $15.00 USD/month | `dashboard` |
 
-   Copy each active `price_...` ID, not its `prod_...` Product ID. These Price
-   IDs belong to the configured sandbox only. If using another sandbox, create
-   equivalent products there and substitute its Price IDs.
+   Copy each active `price_...` ID, not its `prod_...` Product ID. Use only
+   prices created in your own sandbox; do not copy another environment's IDs.
 4. Do not put a price ID in a request body; the API resolves it from trusted
    server-side configuration. Prices used together in Checkout must share
    currency and billing interval/count.
@@ -99,8 +98,8 @@ ensure the database is migrated and Identity authorization is correctly
 configured. The API does not apply migrations automatically.
 
 Add the sandbox key and Checkout settings to the API project's user-secrets
-JSON, preserving any existing settings. The following Price IDs are for the
-sandbox configured above:
+JSON, preserving any existing settings. Replace the placeholders with your own
+sandbox values; do not commit them:
 
 ```json
 {
@@ -109,8 +108,8 @@ sandbox configured above:
   "Billing:Checkout:Enabled": "true",
   "Billing:Checkout:SuccessUrl": "https://localhost:7228/health",
   "Billing:Checkout:CancelUrl": "https://localhost:7228/health",
-  "Billing:Checkout:Prices:reports": "price_1Uox7CK3mjtdVYzQBTfLVhbo",
-  "Billing:Checkout:Prices:dashboard": "price_1Uox8tK3mjtdVYzQA2WjcrP4"
+  "Billing:Checkout:Prices:reports": "<your-reports-price-id>",
+  "Billing:Checkout:Prices:dashboard": "<your-dashboard-price-id>"
 }
 ```
 
@@ -146,16 +145,14 @@ In the sandbox, open **Settings → Billing → Customer portal** and create a
 separate configuration named **Billing API - Payment Method Update**. Enable
 only **Let customers update their payment methods**. Leave customer-information
 updates, invoice viewing, subscription updates, cancellation, pause, and other
-features off, then save. The configuration created for this sandbox is
-`bpc_1UoxFHK3mjtdVYzQ9ZUMXBuu`. Use the configuration ID from your own sandbox
-if you created a different one.
+features off, then save. Copy the configuration ID from your own sandbox.
 
 When enabling the API's payment-method portal route, add the configuration ID
 and a trusted HTTPS return URL to API User Secrets:
 
 ```json
 {
-  "Billing:Portal:Configuration": "bpc_1UoxFHK3mjtdVYzQ9ZUMXBuu",
+  "Billing:Portal:Configuration": "<your-portal-configuration-id>",
   "Billing:Portal:ReturnUrl": "https://localhost:7228/health"
 }
 ```

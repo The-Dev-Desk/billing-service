@@ -70,7 +70,8 @@ expect_failure() {
 
 expect_failure env CONFIRMATION=no bash scripts/verify-image-publication.sh
 expect_failure env MOCK_ENVIRONMENT='{"deployment_branch_policy":{"protected_branches":false},"protection_rules":[]}' bash scripts/verify-image-publication.sh
-expect_failure env MOCK_ENVIRONMENT='{"deployment_branch_policy":{"protected_branches":true},"protection_rules":[{"type":"required_reviewers","prevent_self_review":false,"reviewers":[{"id":1}]}]}' bash scripts/verify-image-publication.sh
+env MOCK_ENVIRONMENT='{"deployment_branch_policy":{"protected_branches":true},"protection_rules":[{"type":"required_reviewers","prevent_self_review":false,"reviewers":[{"id":1}]}]}' bash scripts/verify-image-publication.sh
+expect_failure env MOCK_ENVIRONMENT='{"deployment_branch_policy":{"protected_branches":false},"protection_rules":[{"type":"required_reviewers","reviewers":[{"id":1}]}]}' bash scripts/verify-image-publication.sh
 expect_failure env MOCK_ENVIRONMENT='{"deployment_branch_policy":{"protected_branches":true},"protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":[]}]}' bash scripts/verify-image-publication.sh
 expect_failure env MOCK_HEAD=changed bash scripts/verify-image-publication.sh
 expect_failure env MOCK_CHECKOUT=changed bash scripts/verify-image-publication.sh

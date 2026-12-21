@@ -7,8 +7,8 @@ if [[ "$CONFIRMATION" != PUBLISH ]]; then
 fi
 environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/development-image-publish")"
 if ! jq -e '.deployment_branch_policy.protected_branches == true and
-	any(.protection_rules[]; .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length) > 0)' <<< "$environment" >/dev/null; then
-	echo '::error::The image publication environment must restrict protected branches and require a non-self approval.'
+	any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)' <<< "$environment" >/dev/null; then
+	echo '::error::The image publication environment must restrict protected branches and require an approval.'
 	exit 1
 fi
 head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"

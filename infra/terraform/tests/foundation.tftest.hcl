@@ -10,16 +10,21 @@ mock_provider "azurerm" {
 
 variables {
   subscription_id              = "00000000-0000-0000-0000-000000000000"
+  ghcr_owner                   = "example"
   resource_group_name          = "example"
   location                     = "westus3"
   container_app_environment_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.App/managedEnvironments/shared"
-  container_registry_id        = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerRegistry/registries/example"
-  container_registry_server    = "example.azurecr.io"
-  app_image                    = "example.azurecr.io/billing/api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
-  api_name                     = "billing-api"
-  identity_name                = "billing-api-identity"
-  sql_server_id                = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Sql/servers/example"
-  database_sku                 = "GP_S_Gen5_2"
+  development_registry = {
+    username                = "example"
+    key_vault_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.KeyVault/vaults/example"
+    password_secret_name    = "ghcr-password"
+    password_secret_version = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  app_image     = "ghcr.io/example/billing-api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  api_name      = "billing-api"
+  identity_name = "billing-api-identity"
+  sql_server_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Sql/servers/example"
+  database_sku  = "GP_S_Gen5_2"
 }
 
 run "foundation_is_internal_and_disabled" {
@@ -30,14 +35,18 @@ run "foundation_is_internal_and_disabled" {
       azurerm_mssql_database.billing.name == "Billing" &&
       azurerm_mssql_database.billing.server_id == var.sql_server_id &&
       azurerm_mssql_database.billing.sku_name == var.database_sku &&
-      azurerm_role_assignment.registry_pull.scope == var.container_registry_id &&
-      azurerm_role_assignment.registry_pull.role_definition_name == "AcrPull" &&
-      azurerm_role_assignment.registry_pull.principal_id == azurerm_user_assigned_identity.api.principal_id &&
+      azurerm_role_assignment.registry_secret.scope == "${var.development_registry.key_vault_id}/secrets/ghcr-password" &&
+      azurerm_role_assignment.registry_secret.role_definition_name == "Key Vault Secrets User" &&
+      azurerm_role_assignment.registry_secret.principal_id == azurerm_user_assigned_identity.api.principal_id &&
       contains(azurerm_container_app.api.identity[0].identity_ids, azurerm_user_assigned_identity.api.id) &&
-      azurerm_container_app.api.registry[0].identity == azurerm_user_assigned_identity.api.id &&
-      azurerm_container_app.api.registry[0].server == var.container_registry_server
+      azurerm_container_app.api.registry[0].server == "ghcr.io" &&
+      azurerm_container_app.api.registry[0].username == var.development_registry.username &&
+      azurerm_container_app.api.registry[0].password_secret_name == "registry-password" &&
+      one(azurerm_container_app.api.secret).name == "registry-password" &&
+      one(azurerm_container_app.api.secret).identity == azurerm_user_assigned_identity.api.id &&
+      one(azurerm_container_app.api.secret).key_vault_secret_id == "https://example.vault.azure.net/secrets/ghcr-password/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     )
-    error_message = "The foundation must use a separate Billing database and a registry-scoped pull role."
+    error_message = "The foundation must use a separate Billing database and a versioned, secret-scoped GHCR credential."
   }
 
   assert {
@@ -78,7 +87,7 @@ run "migration_job_is_manual_and_separate" {
     migration_job = {
       name          = "billing-migrate"
       identity_name = "billing-migration-identity"
-      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
     }
   }
 
@@ -97,14 +106,18 @@ run "migration_job_is_manual_and_separate" {
       azurerm_user_assigned_identity.migration[0].name != azurerm_user_assigned_identity.api.name &&
       azurerm_user_assigned_identity.migration[0].id != azurerm_user_assigned_identity.api.id &&
       azurerm_user_assigned_identity.migration[0].principal_id != azurerm_user_assigned_identity.api.principal_id &&
-      azurerm_role_assignment.migration_registry_pull[0].scope == var.container_registry_id &&
-      azurerm_role_assignment.migration_registry_pull[0].role_definition_name == "AcrPull" &&
-      azurerm_role_assignment.migration_registry_pull[0].principal_id == azurerm_user_assigned_identity.migration[0].principal_id &&
+      azurerm_role_assignment.migration_registry_secret[0].scope == "${var.development_registry.key_vault_id}/secrets/ghcr-password" &&
+      azurerm_role_assignment.migration_registry_secret[0].role_definition_name == "Key Vault Secrets User" &&
+      azurerm_role_assignment.migration_registry_secret[0].principal_id == azurerm_user_assigned_identity.migration[0].principal_id &&
       contains(azurerm_container_app_job.migration[0].identity[0].identity_ids, azurerm_user_assigned_identity.migration[0].id) &&
-      azurerm_container_app_job.migration[0].registry[0].identity == azurerm_user_assigned_identity.migration[0].id &&
-      azurerm_container_app_job.migration[0].registry[0].server == var.container_registry_server
+      azurerm_container_app_job.migration[0].registry[0].server == "ghcr.io" &&
+      azurerm_container_app_job.migration[0].registry[0].username == var.development_registry.username &&
+      azurerm_container_app_job.migration[0].registry[0].password_secret_name == "registry-password" &&
+      one(azurerm_container_app_job.migration[0].secret).name == "registry-password" &&
+      one(azurerm_container_app_job.migration[0].secret).identity == azurerm_user_assigned_identity.migration[0].id &&
+      one(azurerm_container_app_job.migration[0].secret).key_vault_secret_id == "https://example.vault.azure.net/secrets/ghcr-password/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     )
-    error_message = "The migration job must use its own identity and a registry-scoped pull role."
+    error_message = "The migration job must use its own identity and a versioned, secret-scoped GHCR credential."
   }
 
   assert {
@@ -141,7 +154,7 @@ run "reject_mutable_migration_image" {
     migration_job = {
       name          = "billing-migrate"
       identity_name = "billing-migration-identity"
-      image         = "example.azurecr.io/billing/migrate:latest"
+      image         = "ghcr.io/example/billing-migrate:latest"
     }
   }
   expect_failures = [var.migration_job]
@@ -153,7 +166,7 @@ run "reject_other_migration_registry" {
     migration_job = {
       name          = "billing-migrate"
       identity_name = "billing-migration-identity"
-      image         = "other.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      image         = "ghcr.io/other/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
     }
   }
   expect_failures = [var.migration_job]
@@ -165,7 +178,7 @@ run "reject_shared_migration_identity" {
     migration_job = {
       name          = "billing-migrate"
       identity_name = "billing-api-identity"
-      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
     }
   }
   expect_failures = [var.migration_job]
@@ -178,7 +191,7 @@ run "reject_unsafe_migration_database_name" {
     migration_job = {
       name          = "billing-migrate"
       identity_name = "billing-migration-identity"
-      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
     }
   }
   expect_failures = [azurerm_container_app_job.migration]
@@ -191,7 +204,7 @@ run "reject_invalid_migration_server_id" {
     migration_job = {
       name          = "billing-migrate"
       identity_name = "billing-migration-identity"
-      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
     }
   }
   expect_failures = [azurerm_container_app_job.migration]
@@ -200,7 +213,7 @@ run "reject_invalid_migration_server_id" {
 run "reject_mutable_image" {
   command = plan
   variables {
-    app_image = "example.azurecr.io/billing/api:latest"
+    app_image = "ghcr.io/example/billing-api:latest"
   }
   expect_failures = [var.app_image]
 }
@@ -208,9 +221,69 @@ run "reject_mutable_image" {
 run "reject_other_registry" {
   command = plan
   variables {
-    app_image = "other.azurecr.io/billing/api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    app_image = "ghcr.io/other/billing-api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
   }
   expect_failures = [var.app_image]
+}
+
+run "allow_another_ghcr_owner" {
+  command = plan
+  variables {
+    ghcr_owner = "another-owner"
+    app_image  = "ghcr.io/another-owner/billing-api@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/another-owner/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+}
+
+run "reject_invalid_ghcr_owner" {
+  command = plan
+  variables {
+    ghcr_owner = "invalid/owner"
+  }
+  expect_failures = [var.ghcr_owner]
+}
+
+run "reject_unversioned_registry_secret" {
+  command = plan
+  variables {
+    development_registry = {
+      username                = "example"
+      key_vault_id            = "/subscriptions/example/resourceGroups/example/providers/Microsoft.KeyVault/vaults/example"
+      password_secret_name    = "ghcr-password"
+      password_secret_version = ""
+    }
+  }
+  expect_failures = [var.development_registry]
+}
+
+run "reject_invalid_registry_vault" {
+  command = plan
+  variables {
+    development_registry = {
+      username                = "example"
+      key_vault_id            = "/subscriptions/example/resourceGroups/example/providers/Microsoft.KeyVault/vaults/example/extra"
+      password_secret_name    = "ghcr-password"
+      password_secret_version = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+  expect_failures = [var.development_registry]
+}
+
+run "reject_empty_registry_username" {
+  command = plan
+  variables {
+    development_registry = {
+      username                = " "
+      key_vault_id            = "/subscriptions/example/resourceGroups/example/providers/Microsoft.KeyVault/vaults/example"
+      password_secret_name    = "ghcr-password"
+      password_secret_version = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+  expect_failures = [var.development_registry]
 }
 
 run "reject_identity_database" {

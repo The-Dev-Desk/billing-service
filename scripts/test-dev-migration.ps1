@@ -6,7 +6,7 @@ $env:GITHUB_REPOSITORY = 'example/billing'
 $env:GITHUB_RUN_ID = '123'
 $env:GITHUB_RUN_ATTEMPT = '1'
 $env:GITHUB_ACTOR = 'requester'
-$image = 'example.azurecr.io/billing/migrate@sha256:' + ('b' * 64)
+$image = 'ghcr.io/example/billing-migrate@sha256:' + ('b' * 64)
 $identity = '/subscriptions/sub/resourcegroups/rg/providers/microsoft.managedidentity/userassignedidentities/migrate'
 
 function New-Job {
@@ -16,7 +16,9 @@ function New-Job {
 		identity = @{ type = 'UserAssigned'; userAssignedIdentities = @{ $identity = @{} } }
 		configuration = @{
 			triggerType = 'Manual'; manualTriggerConfig = @{ parallelism = 1; replicaCompletionCount = 1 }
-			replicaRetryLimit = 0; replicaTimeout = 1800; registries = @(@{ server = 'example.azurecr.io'; identity = $identity })
+			replicaRetryLimit = 0; replicaTimeout = 1800
+			registries = @(@{ server = 'ghcr.io'; username = 'example'; passwordSecretRef = 'registry-password'; identity = '' })
+			secrets = @(@{ name = 'registry-password'; identity = $identity; keyVaultUrl = 'https://example.vault.azure.net/secrets/ghcr-password/' + ('a' * 32) })
 		}
 		template = @{ containers = @(@{ name = 'migrate'; image = $image; command = @(); args = @() }); initContainers = @() }
 	}
@@ -82,6 +84,7 @@ function Reset-Scenario {
 	$global:azFailure = ''
 	$global:hashOverride = ''
 	$env:GITHUB_REF = 'refs/heads/main'
+	$env:GITHUB_REPOSITORY = 'Example/billing'
 	$env:GITHUB_RUN_ATTEMPT = '1'
 	$global:parameters = @{
 		ResourceGroup = 'rg'; JobName = 'migration'; Image = $image; TrustedImage = $image
@@ -107,6 +110,12 @@ function Test-Scenario($name, [bool]$shouldSucceed, [int]$expectedStarts, [scrip
 }
 
 Test-Scenario 'approved success' $true 1 {}
+Test-Scenario 'another repository owner' $true 1 {
+	$env:GITHUB_REPOSITORY = 'Another-Owner/billing'
+	$global:parameters.Image = $image.Replace('/example/', '/another-owner/')
+	$global:parameters.TrustedImage = $global:parameters.Image
+	$global:job.template.containers[0].image = $global:parameters.Image
+}
 Test-Scenario 'running then succeeded' $true 1 { $global:firstStatus = 'Running' }
 Test-Scenario 'previous terminal executions' $true 1 { $global:executions = '[{"properties":{"status":"Failed"}},{"properties":{"status":"Succeeded"}}]' }
 Test-Scenario 'confirmation required' $false 0 { $global:parameters.Confirmation = 'apply' }
@@ -122,26 +131,34 @@ if ($global:lastError -cne 'GitHub returned an invalid environment response.') {
 Test-Scenario 'approval missing' $false 0 { $global:approvals = '[]' }
 Test-Scenario 'approval rejected' $false 0 { $global:approvals = '[{"state":"rejected","user":{"id":42,"login":"reviewer"},"environments":[{"id":99,"name":"development-migration"}]}]' }
 Test-Scenario 'unlisted approver' $false 0 { $global:approvals = '[{"state":"approved","user":{"id":43,"login":"other"},"environments":[{"id":99,"name":"development-migration"}]}]' }
-Test-Scenario 'self approval' $false 0 { $global:approvals = '[{"state":"approved","user":{"id":42,"login":"requester"},"environments":[{"id":99,"name":"development-migration"}]}]' }
+Test-Scenario 'configured requester can approve' $true 1 { $global:approvals = '[{"state":"approved","user":{"id":42,"login":"requester"},"environments":[{"id":99,"name":"development-migration"}]}]' }
+Test-Scenario 'unlisted requester cannot approve' $false 0 { $global:approvals = '[{"state":"approved","user":{"id":43,"login":"requester"},"environments":[{"id":99,"name":"development-migration"}]}]' }
 Test-Scenario 'approval for another environment' $false 0 { $global:approvals = '[{"state":"approved","user":{"id":42,"login":"reviewer"},"environments":[{"id":100,"name":"development-migration"}]}]' }
 Test-Scenario 'rerun rejected' $false 0 { $env:GITHUB_RUN_ATTEMPT = '2' }
 Test-Scenario 'GitHub unavailable' $false 0 { $global:ghFail = $true }
 Test-Scenario 'untrusted image' $false 0 { $global:parameters.TrustedImage = $image.Replace('b','c') }
 Test-Scenario 'unreviewed job hash' $false 0 { $global:hashOverride = 'c' * 64 }
-Test-Scenario 'mutable image' $false 0 { $global:parameters.Image = 'example.azurecr.io/billing/migrate:latest'; $global:parameters.TrustedImage = $global:parameters.Image }
-Test-Scenario 'wrong job image' $false 0 { $global:job.template.containers[0].image = 'example.azurecr.io/billing/migrate:latest' }
+Test-Scenario 'mutable image' $false 0 { $global:parameters.Image = 'ghcr.io/example/billing-migrate:latest'; $global:parameters.TrustedImage = $global:parameters.Image }
+Test-Scenario 'wrong image owner' $false 0 { $global:parameters.Image = $image.Replace('/example/', '/other/'); $global:parameters.TrustedImage = $global:parameters.Image }
+Test-Scenario 'invalid repository' $false 0 { $env:GITHUB_REPOSITORY = 'example/other/repository' }
+Test-Scenario 'wrong job image' $false 0 { $global:job.template.containers[0].image = 'ghcr.io/example/billing-migrate:latest' }
 Test-Scenario 'nonmanual trigger' $false 0 { $global:job.configuration.triggerType = 'Schedule' }
 Test-Scenario 'extra replica' $false 0 { $global:job.configuration.manualTriggerConfig.parallelism = 2 }
 Test-Scenario 'extra completion' $false 0 { $global:job.configuration.manualTriggerConfig.replicaCompletionCount = 2 }
 Test-Scenario 'retries enabled' $false 0 { $global:job.configuration.replicaRetryLimit = 1 }
 Test-Scenario 'wrong timeout' $false 0 { $global:job.configuration.replicaTimeout = 3600 }
-Test-Scenario 'job contains secrets' $false 0 { $global:job.configuration.secrets = @(@{ name = 'unexpected' }) }
+Test-Scenario 'extra job secret' $false 0 { $global:job.configuration.secrets += @{ name = 'unexpected' } }
+Test-Scenario 'inline registry secret' $false 0 { $global:job.configuration.secrets[0].value = 'unexpected' }
+Test-Scenario 'unversioned registry secret' $false 0 { $global:job.configuration.secrets[0].keyVaultUrl = 'https://example.vault.azure.net/secrets/ghcr-password' }
+Test-Scenario 'registry secret identity mismatch' $false 0 { $global:job.configuration.secrets[0].identity += '-other' }
+Test-Scenario 'wrong registry secret reference' $false 0 { $global:job.configuration.registries[0].passwordSecretRef = 'other' }
+Test-Scenario 'missing registry username' $false 0 { $global:job.configuration.registries[0].username = '' }
 Test-Scenario 'command override' $false 0 { $global:job.template.containers[0].command = @('sh') }
 Test-Scenario 'argument override' $false 0 { $global:job.template.containers[0].args = @('other') }
 Test-Scenario 'init container' $false 0 { $global:job.template.initContainers = @(@{ name = 'other' }) }
 Test-Scenario 'additional container' $false 0 { $global:job.template.containers += @{ name = 'other'; image = $image } }
 Test-Scenario 'wrong managed identity' $false 0 { $global:parameters.MigrationIdentity += '-other' }
-Test-Scenario 'wrong registry identity' $false 0 { $global:job.configuration.registries[0].identity += '-other' }
+Test-Scenario 'unexpected registry identity' $false 0 { $global:job.configuration.registries[0].identity = $identity }
 Test-Scenario 'active execution' $false 0 { $global:executions = '[{"properties":{"status":"Running"}}]' }
 Test-Scenario 'unknown execution state' $false 0 { $global:executions = '[{"properties":{"status":"Mystery"}}]' }
 Test-Scenario 'malformed execution list' $false 0 { $global:executions = '{}' }
