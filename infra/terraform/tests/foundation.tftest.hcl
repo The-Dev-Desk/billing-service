@@ -65,6 +65,136 @@ run "foundation_is_internal_and_disabled" {
     ])
     error_message = "The deployed foundation must run in Production with billing and webhook routes disabled."
   }
+
+  assert {
+    condition     = length(azurerm_container_app_job.migration) == 0 && length(azurerm_user_assigned_identity.migration) == 0
+    error_message = "The migration job and its identity must be disabled by default."
+  }
+}
+
+run "migration_job_is_manual_and_separate" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+
+  override_resource {
+    target          = azurerm_user_assigned_identity.migration[0]
+    override_during = plan
+    values = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/billing-migration"
+      principal_id = "00000000-0000-0000-0000-000000000002"
+      client_id    = "00000000-0000-0000-0000-000000000003"
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_user_assigned_identity.migration[0].name != azurerm_user_assigned_identity.api.name &&
+      azurerm_user_assigned_identity.migration[0].id != azurerm_user_assigned_identity.api.id &&
+      azurerm_user_assigned_identity.migration[0].principal_id != azurerm_user_assigned_identity.api.principal_id &&
+      azurerm_role_assignment.migration_registry_pull[0].scope == var.container_registry_id &&
+      azurerm_role_assignment.migration_registry_pull[0].role_definition_name == "AcrPull" &&
+      azurerm_role_assignment.migration_registry_pull[0].principal_id == azurerm_user_assigned_identity.migration[0].principal_id &&
+      contains(azurerm_container_app_job.migration[0].identity[0].identity_ids, azurerm_user_assigned_identity.migration[0].id) &&
+      azurerm_container_app_job.migration[0].registry[0].identity == azurerm_user_assigned_identity.migration[0].id &&
+      azurerm_container_app_job.migration[0].registry[0].server == var.container_registry_server
+    )
+    error_message = "The migration job must use its own identity and a registry-scoped pull role."
+  }
+
+  assert {
+    condition = (
+      azurerm_container_app_job.migration[0].manual_trigger_config[0].parallelism == 1 &&
+      azurerm_container_app_job.migration[0].manual_trigger_config[0].replica_completion_count == 1 &&
+      azurerm_container_app_job.migration[0].replica_retry_limit == 0 &&
+      azurerm_container_app_job.migration[0].replica_timeout_in_seconds == 1800 &&
+      length(azurerm_container_app_job.migration[0].template[0].container) == 1 &&
+      azurerm_container_app_job.migration[0].template[0].container[0].name == "migrate" &&
+      azurerm_container_app_job.migration[0].template[0].container[0].image == var.migration_job.image &&
+      try(length(azurerm_container_app_job.migration[0].template[0].container[0].command), 0) == 0 &&
+      try(length(azurerm_container_app_job.migration[0].template[0].container[0].args), 0) == 0 &&
+      length(azurerm_container_app_job.migration[0].template[0].init_container) == 0
+    )
+    error_message = "The migration job must run one immutable image manually, without retries or command overrides."
+  }
+
+  assert {
+    condition = (
+      azurerm_container_app_job.migration[0].template[0].container[0].env[0].name == "BILLING_MIGRATIONS_CONNECTION" &&
+      strcontains(azurerm_container_app_job.migration[0].template[0].container[0].env[0].value, "Server=tcp:example.database.windows.net,1433;Database=Billing;") &&
+      strcontains(azurerm_container_app_job.migration[0].template[0].container[0].env[0].value, "Authentication=Active Directory Managed Identity;") &&
+      strcontains(azurerm_container_app_job.migration[0].template[0].container[0].env[0].value, "User Id=${azurerm_user_assigned_identity.migration[0].client_id};") &&
+      strcontains(azurerm_container_app_job.migration[0].template[0].container[0].env[0].value, "Encrypt=True;TrustServerCertificate=False")
+    )
+    error_message = "The migration job must use the Billing database, managed identity, and encrypted SQL connection."
+  }
+}
+
+run "reject_mutable_migration_image" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "example.azurecr.io/billing/migrate:latest"
+    }
+  }
+  expect_failures = [var.migration_job]
+}
+
+run "reject_other_migration_registry" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "other.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+  expect_failures = [var.migration_job]
+}
+
+run "reject_shared_migration_identity" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-api-identity"
+      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+  expect_failures = [var.migration_job]
+}
+
+run "reject_unsafe_migration_database_name" {
+  command = plan
+  variables {
+    database_name = "Billing;Encrypt=False"
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+  expect_failures = [azurerm_container_app_job.migration]
+}
+
+run "reject_invalid_migration_server_id" {
+  command = plan
+  variables {
+    sql_server_id = "/subscriptions/example/resourceGroups/example/providers/Microsoft.Sql/servers/example;bad"
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "example.azurecr.io/billing/migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+  expect_failures = [azurerm_container_app_job.migration]
 }
 
 run "reject_mutable_image" {

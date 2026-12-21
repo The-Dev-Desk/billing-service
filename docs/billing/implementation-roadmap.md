@@ -28,6 +28,10 @@ backward compatibility: the service has not been deployed.
 - An undeployed Terraform foundation describes a separate Billing database and an
   internal, billing-disabled Container App using shared Azure infrastructure.
   Mocked plan tests and CI do not establish that Azure resources exist or work.
+- An optional, manual Terraform migration job uses a separate managed identity,
+  an ACR digest, one replica, and no automatic retries. SQL user provisioning,
+  execution approvals, a migration workflow, and real Azure validation remain
+  outstanding; the job is disabled by default and has not run in Azure.
 - Identity trust settings were copied to Billing's local User Secrets. Identity's
   Development settings leave tenant MFA enforcement off unless overridden;
   Billing requires recent MFA evidence. Do not weaken this check for testing.
