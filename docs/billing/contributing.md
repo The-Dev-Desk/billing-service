@@ -568,8 +568,14 @@ modifications match the saved basis and desired totals, and checks the payer,
 operation and subscription against the journal row during restoration. It does
 not itself authorize the caller, verify the Checkout association, or guarantee the
 provider basis remains current. Requests exceeding 16,000 UTF-16 characters are
-rejected. Future changes must retain support for both provider request versions and
-integrate the complete request with authorization and reconciliation before use.
+rejected. An unregistered internal coordinator checks the recorded Checkout
+customer and subscription, claims the complete request in the journal before
+calling the provider, and records the response only under the acquired lease. A
+provider exception, cancellation, or lost lease leaves the operation unresolved;
+an identical retry must restore its exact saved request and remains subject to
+the journal's lease and retry window. The coordinator does not authorize users,
+check that the provider basis is current, reconcile payment or application, or
+release the fence. It must not be exposed until those protections are implemented.
 The existing preview uses a different proration
 policy and is not an exact quote for this submission. No endpoint invokes it.
 Stripe notes that a pending update can be applied without successful payment when

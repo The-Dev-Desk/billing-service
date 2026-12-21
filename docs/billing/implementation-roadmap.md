@@ -16,7 +16,7 @@ backward compatibility: the service has not been deployed.
 | 1. Foundation | Complete | Reviewed Stripe overlap and the simplification changes; the solution build, 306 unit tests, 168 integration tests, strict documentation build, and EF model check passed. |
 | 2. Sandbox lifecycle | In progress | Verify signed webhook delivery and processing, authorized Checkout and payment-method updates, and cancellation in Stripe test mode. |
 | 3. Seats and access | In progress | Define and implement organization/module seat assignments, Identity membership synchronization, and enforceable access; evaluate Stripe Entitlements. |
-| 4. Subscription changes | Not complete | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. |
+| 4. Subscription changes | In progress | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. |
 | 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
 | 6. Release hardening | Not complete | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. |
 | 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. |
@@ -48,6 +48,11 @@ backward compatibility: the service has not been deployed.
   an entitlement or paid capacity: payment, later Stripe changes, membership
   revocation, and cross-service authorization races remain unresolved. Do not
   use it for access decisions. Phase 3 remains incomplete.
+- An unregistered submission coordinator now connects the canonical change
+  request, durable lease, and provider adapter. A failed or uncertain provider
+  call retains the fence; a recorded response is not proof of application or
+  payment. Authorization, current-state validation, reconciliation, recovery,
+  and a safe mutation endpoint remain incomplete.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an
