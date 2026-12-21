@@ -39,7 +39,7 @@ public sealed class StripeSubscriptionChangePreviewSource : ISubscriptionChangeP
             Subscription = subscriptionReference,
             SubscriptionDetails = new InvoiceSubscriptionDetailsOptions
             {
-                ProrationBehavior = "create_prorations",
+                ProrationBehavior = StripeSubscriptionChangeSubmission.ProrationBehavior,
                 Items = items.Select(item => new InvoiceSubscriptionDetailsItemOptions
                 {
                     Id = item.ItemReference,

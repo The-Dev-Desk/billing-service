@@ -83,6 +83,12 @@ public sealed class StripeSubscriptionChangeSandboxTests
             var accountId = Guid.NewGuid();
             var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
                 [new SubscriptionChangeItem(null, secondPrice, 1, false)]);
+            var preview = await ProviderAsync(() => new StripeSubscriptionChangePreviewSource(client, TimeProvider.System)
+                .PreviewAsync(customer.Id, original.Id, paidRequest.Items, token), "change invoice preview");
+            Assert.Equal(original.Id, preview.SubscriptionReference);
+            var afterPreview = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "post-preview subscription lookup");
+            Assert.Single(afterPreview.Items.Data);
+            Assert.Equal(original.LatestInvoiceId, afterPreview.LatestInvoiceId);
             var paid = await ProviderAsync(() => submitter.SubmitAsync(paidRequest, token), "paid change submission");
             var replay = await ProviderAsync(() => submitter.SubmitAsync(paidRequest, token), "paid change replay");
             Assert.True(paid == replay, "The idempotent replay returned a different observation.");
@@ -93,6 +99,7 @@ public sealed class StripeSubscriptionChangeSandboxTests
             var paidInvoice = await ProviderAsync(() => invoices.GetAsync(paid.LatestInvoiceReference!, cancellationToken: token), "paid invoice lookup");
             Assert.False(paidInvoice.Livemode);
             Assert.Equal("paid", paidInvoice.Status);
+            Assert.Equal(paidInvoice.Currency, preview.Currency);
             Assert.True(paidInvoice.AmountPaid > 0 && string.Equals(customer.Id, paidInvoice.CustomerId, StringComparison.Ordinal));
             var changed = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "changed subscription lookup");
             Assert.Equal(2, changed.Items.Data.Count);
