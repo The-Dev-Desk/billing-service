@@ -5,6 +5,7 @@ site_url = "https://the-dev-desk.github.io/billing-service/"
 repo_url = "https://github.com/The-Dev-Desk/billing-service/"
 repo_name = "The-Dev-Desk/billing-service"
 edit_uri = "edit/main/docs/"
+extra_css = ["assets/portal.css"]
 nav = [
   { "Home" = "index.md" },
   { "Architecture" = "billing/architecture.md" },
@@ -13,13 +14,31 @@ nav = [
 
 [project.theme]
 variant = "classic"
+logo = "assets/mark.svg"
+favicon = "assets/mark.svg"
 font = false
 features = [
+  "navigation.tabs",
+  "navigation.indexes",
   "navigation.top",
   "search.highlight",
   "search.suggest",
   "content.code.copy",
 ]
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "material/weather-night"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "indigo"
+accent = "light blue"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Switch to light mode"
 
 [project.plugins.search]
 
