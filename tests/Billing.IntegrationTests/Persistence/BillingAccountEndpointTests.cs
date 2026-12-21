@@ -1398,6 +1398,35 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(0, gateway.CheckoutCalls);
     }
 
+    /// <summary>Keeps the appropriate operation fenced when a provider creation request times out.</summary>
+    /// <param name="customerTimeout">Whether the customer rather than the Checkout request times out.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Checkout_ProtectsTimedOutProviderCreation(bool customerTimeout)
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var gateway = new TestGateway { TimeoutCustomer = customerTimeout, TimeoutCheckout = !customerTimeout };
+        await using var factory = CreateFactory("Development", key, new TestAuthorizer(authority), true, gateway);
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        var body = new { items = new[] { new { organizationId = authority, moduleCode = "reports", seats = 1 } } };
+
+        using var first = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", body);
+        using var retry = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", body);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Equal(1, gateway.CustomerCalls);
+        Assert.Equal(customerTimeout ? 0 : 1, gateway.CheckoutCalls);
+    }
+
     /// <summary>Fails startup rather than using a live Stripe key in development.</summary>
     [Fact]
     public void Checkout_RejectsLiveStripeKeys()
@@ -2307,6 +2336,8 @@ public sealed class BillingAccountEndpointTests
         public string? PortalConfiguration { get; private set; }
         public Uri? PortalReturnUrl { get; private set; }
         public bool FailCustomer { get; init; }
+        public bool TimeoutCustomer { get; init; }
+        public bool TimeoutCheckout { get; init; }
         public CheckoutRequest? LastCheckout { get; private set; }
 
         public Task<string> CreateCustomerAsync(Guid billingAccountId, Guid operationId, CancellationToken cancellationToken)
@@ -2314,6 +2345,8 @@ public sealed class BillingAccountEndpointTests
             CustomerCalls++;
             if (FailCustomer)
                 throw new Stripe.StripeException("Test provider failure.");
+            if (TimeoutCustomer)
+                throw new OperationCanceledException("Test provider timeout.");
             return Task.FromResult(CustomerReference);
         }
 
@@ -2321,6 +2354,8 @@ public sealed class BillingAccountEndpointTests
         {
             CheckoutCalls++;
             LastCheckout = request;
+            if (TimeoutCheckout)
+                throw new OperationCanceledException("Test provider timeout.");
             return Task.FromResult(new HostedSession($"{CheckoutPrefix}{CheckoutCalls}", new Uri("https://checkout.stripe.com/c/pay/test")));
         }
 

@@ -79,6 +79,40 @@ public sealed class StripePaymentGatewayTests
         Assert.Contains("flow_data[after_completion][redirect][return_url]=https://app.example.test/billing", handler.Body);
     }
 
+    /// <summary>Bounds provider calls and response-body reads for each hosted-session creation path.</summary>
+    [Fact]
+    public async Task CreateHostedSessions_TimeoutIncludesResponseBody()
+    {
+        using var customer = new BlockingHandler();
+        using var checkout = new BlockingBodyHandler();
+        using var portal = new BlockingBodyHandler();
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var operations = CreateBlockedOperations(customer, checkout, portal, CancellationToken.None);
+        await Task.WhenAll(customer.Started.Task, checkout.ReadStarted.Task, portal.ReadStarted.Task).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Task.WhenAll(operations.Select(operation => Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation)))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.InRange(started.Elapsed, TimeSpan.FromSeconds(18), TimeSpan.FromSeconds(35));
+    }
+
+    /// <summary>Propagates caller cancellation for each in-flight provider creation request.</summary>
+    [Fact]
+    public async Task CreateHostedSessions_PropagateCallerCancellation()
+    {
+        using var customer = new BlockingHandler();
+        using var checkout = new BlockingBodyHandler();
+        using var portal = new BlockingBodyHandler();
+        using var cancellation = new CancellationTokenSource();
+        var operations = CreateBlockedOperations(customer, checkout, portal, cancellation.Token);
+        await Task.WhenAll(customer.Started.Task, checkout.ReadStarted.Task, portal.ReadStarted.Task).WaitAsync(TimeSpan.FromSeconds(10));
+
+        cancellation.Cancel();
+
+        await Task.WhenAll(operations.Select(operation => Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation)))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
     /// <summary>Creates a restricted cancellation flow only after validating ownership and portal policy.</summary>
     [Fact]
     public async Task CreateCancellationPortal_UsesOwnedSubscriptionAndReviewedConfiguration()
@@ -675,6 +709,21 @@ public sealed class StripePaymentGatewayTests
         Assert.Null(handler.Path);
     }
 
+    private static Task[] CreateBlockedOperations(HttpMessageHandler customer, HttpMessageHandler checkout, HttpMessageHandler portal,
+        CancellationToken cancellationToken)
+    {
+        var accountId = Guid.NewGuid();
+        var operationId = Guid.NewGuid();
+        var returnUrl = new Uri("https://app.example.test/billing");
+        var request = new CheckoutRequest(accountId, operationId, "cus_test_1", [new CheckoutLine("price_one", 1)], returnUrl, returnUrl);
+        return
+        [
+            Gateway(customer).CreateCustomerAsync(accountId, operationId, cancellationToken),
+            Gateway(checkout).CreateCheckoutAsync(request, cancellationToken),
+            Gateway(portal).CreatePortalAsync(accountId, operationId, "cus_test_1", "bpc_test_1", returnUrl, cancellationToken)
+        ];
+    }
+
     private static StripePaymentGateway Gateway(HttpMessageHandler handler)
     {
         var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
@@ -720,6 +769,44 @@ public sealed class StripePaymentGatewayTests
             Started.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new InvalidOperationException("The simulated provider request unexpectedly continued.");
+        }
+    }
+
+    private sealed class BlockingBodyHandler : HttpMessageHandler
+    {
+        private readonly BlockingStream stream = new();
+        public TaskCompletionSource ReadStarted => stream.ReadStarted;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) });
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                stream.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class BlockingStream : Stream
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
         }
     }
 
