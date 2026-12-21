@@ -51,6 +51,11 @@ backward compatibility: the service has not been deployed.
   an entitlement or paid capacity: payment, later Stripe changes, membership
   revocation, and cross-service authorization races remain unresolved. Do not
   use it for access decisions. Phase 3 remains incomplete.
+- An unregistered submission coordinator now connects the canonical change
+  request, durable lease, and provider adapter. A failed or uncertain provider
+  call retains the fence; a recorded response is not proof of application or
+  payment. Authorization, current-state validation, reconciliation, recovery,
+  and a safe mutation endpoint remain incomplete.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an

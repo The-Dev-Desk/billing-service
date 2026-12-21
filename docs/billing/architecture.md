@@ -45,7 +45,9 @@ the change or reserve the estimate. Stripe's hosted update flow does not support
 multi-product subscriptions, so it cannot implement the required module changes.
 The schema includes a fenced change-submission journal, but it has no mutation
 or reconciliation workflow and must not be used to submit changes. An
-unregistered submission primitive binds an operation marker into canonical
+unregistered coordinator can fence an exact provider request and record a
+response without resolving it. It does not authorize users or validate current
+provider state. An unregistered submission primitive binds an operation marker into canonical
 Stripe requests. The marker is mutable and
 is not proof of application, causation, payment, or entitlement. A separately
 enabled, authorized read-only change-status endpoint can report journaled attempts;
