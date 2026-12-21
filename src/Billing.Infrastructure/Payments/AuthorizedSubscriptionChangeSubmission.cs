@@ -68,9 +68,24 @@ internal sealed class AuthorizedSubscriptionChangeSubmission
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         var plan = await preparation.PrepareAsync(authorized, timeout.Token);
+        var refreshed = await preparation.AuthorizeAsync(accountId, sessionReference, draft.Items, accessToken, cancellationToken);
+        if (refreshed is null)
+            return null;
+        if (!SameBasis(authorized, refreshed))
+            throw new InvalidDataException("The subscription change basis changed during provider preflight.");
         var newRequest = SubscriptionChangeJournalRequest.Create(plan, operationId);
         return await coordinator.SubmitAsync(newRequest, cancellationToken);
     }
+
+    private static bool SameBasis(AuthorizedSubscriptionChange left, AuthorizedSubscriptionChange right) =>
+        string.Equals(left.CustomerReference, right.CustomerReference, StringComparison.Ordinal) &&
+        string.Equals(left.Basis.Completion.SubscriptionReference, right.Basis.Completion.SubscriptionReference, StringComparison.Ordinal) &&
+        left.Basis.Completion.Proposal.OperationId == right.Basis.Completion.Proposal.OperationId &&
+        SamePurchases(left.Basis.Completion.Proposal.Items, right.Basis.Completion.Proposal.Items) &&
+        left.Basis.OriginalLines.OrderBy(item => item.PriceReference, StringComparer.Ordinal)
+            .SequenceEqual(right.Basis.OriginalLines.OrderBy(item => item.PriceReference, StringComparer.Ordinal)) &&
+        left.Allocations.Select(item => (item.Purchase.OrganizationId, item.Purchase.ModuleCode, item.Purchase.Seats, item.PriceReference))
+            .SequenceEqual(right.Allocations.Select(item => (item.Purchase.OrganizationId, item.Purchase.ModuleCode, item.Purchase.Seats, item.PriceReference)));
 
     private static bool SamePurchases(IReadOnlyList<ModulePurchase> left, IReadOnlyList<ModulePurchase> right)
     {
