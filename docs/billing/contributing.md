@@ -671,10 +671,15 @@ and counter `billing.webhook.reconciliation.attempts`. Its only dimensions are
 polls, and contains no event, payer, or customer identifiers. A retry or failure
 is not a successful reconciliation. Counters are process-local and reset on
 restart; a process or collector failure can lose measurements. They are not a
-durable audit record, do not report the current backlog, and do not prove that
-the worker is running. No exporter, monitoring service, or alerts are configured
-here. A separately approved collector and alerting setup may incur costs and is
-still required before relying on these signals operationally.
+durable audit record and do not report the current backlog. The same meter also
+emits the tag-free counters `billing.webhook.reconciliation.cycles` after all
+three projections are polled and `billing.webhook.reconciliation.database_failures`
+when a transient SQL failure causes a retry. A collector can alert on missing
+cycle increments while the worker is expected to run, or on database failures;
+cycles can occur while queues are empty or locks are busy and do not prove that
+events are being reconciled. No exporter, monitoring service, or alerts are
+configured here. A separately approved collector and alerting setup may incur
+costs and is still required before relying on these signals operationally.
 
 For **development test data only**, an authorized database operator can inspect
 failed records without selecting their sensitive payloads:

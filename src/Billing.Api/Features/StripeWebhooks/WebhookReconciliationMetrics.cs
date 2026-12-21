@@ -21,6 +21,8 @@ internal sealed class WebhookReconciliationMetrics : IDisposable
 {
     private readonly Meter meter;
     private readonly Counter<long> attempts;
+    private readonly Counter<long> cycles;
+    private readonly Counter<long> databaseFailures;
 
     /// <summary>Creates the application reconciliation meter.</summary>
     public WebhookReconciliationMetrics() : this(new Meter("Billing.WebhookReconciliation"))
@@ -34,6 +36,10 @@ internal sealed class WebhookReconciliationMetrics : IDisposable
         this.meter = meter ?? throw new ArgumentNullException(nameof(meter));
         attempts = meter.CreateCounter<long>("billing.webhook.reconciliation.attempts", "{attempt}",
             "Committed webhook reconciliation outcomes.");
+        cycles = meter.CreateCounter<long>("billing.webhook.reconciliation.cycles", "{cycle}",
+            "Completed worker cycles across all supported projections.");
+        databaseFailures = meter.CreateCounter<long>("billing.webhook.reconciliation.database_failures", "{failure}",
+            "Transient database failures encountered by the reconciliation worker.");
     }
 
     /// <summary>Records a committed processing outcome; idle and lock-contention polls are not attempts.</summary>
@@ -59,6 +65,12 @@ internal sealed class WebhookReconciliationMetrics : IDisposable
         if (outcome is not null)
             attempts.Add(1, new KeyValuePair<string, object?>("projection", name), new KeyValuePair<string, object?>("outcome", outcome));
     }
+
+    /// <summary>Records a cycle only after all supported projections have been polled.</summary>
+    internal void RecordCycle() => cycles.Add(1);
+
+    /// <summary>Records a transient database failure before retrying the worker loop.</summary>
+    internal void RecordDatabaseFailure() => databaseFailures.Add(1);
 
     /// <summary>Disposes the owned meter.</summary>
     public void Dispose() => meter.Dispose();

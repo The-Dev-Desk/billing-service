@@ -50,8 +50,9 @@ backward compatibility: the service has not been deployed.
   provider, worker, or end-to-end billing readiness; production monitoring and
   alerting remain incomplete.
 - The Development webhook worker emits bounded, identifier-free counters for
-  committed processing, retry, and failure outcomes. Export, alerts, backlog
-  monitoring, and production readiness remain outstanding.
+  committed processing, retry and failure outcomes, completed worker cycles,
+  and transient database failures. Export, alerts, backlog monitoring, and
+  production readiness remain outstanding.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
   competing writes; Identity membership is checked on assignment. This is not
