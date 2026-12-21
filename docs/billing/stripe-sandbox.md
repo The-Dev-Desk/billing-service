@@ -248,6 +248,8 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
   integer and decimal quantities, and the same period as the subscription item.
   In the same test, the paid invoice for adding a second item contained one
   proration line matching that item's price, quantity, and period end.
+  The recovered quantity increase produced a credit line for the original
+  quantity and a debit line for the new quantity, both tied to the same item.
   Stripe [documents invoice line periods and pagination](https://docs.stripe.com/api/invoice-line-item/object);
   this single observation does not establish how to reconcile prorations,
   later changes, refunds, or multiple invoice pages.

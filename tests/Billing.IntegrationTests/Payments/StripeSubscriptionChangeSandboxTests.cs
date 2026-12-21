@@ -191,6 +191,20 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.True(string.Equals(customer.Id, recovered.CustomerId, StringComparison.Ordinal));
             Assert.Null(recovered.PendingUpdate);
             Assert.Equal(2, Assert.Single(recovered.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
+            Assert.NotNull(recoveredInvoice.Lines);
+            Assert.False(recoveredInvoice.Lines.HasMore);
+            Assert.Equal(2, recoveredInvoice.Lines.Data.Count);
+            foreach (var recoveredLine in recoveredInvoice.Lines.Data)
+            {
+                var data = recoveredLine.RawJsonElement!.Value;
+                var details = data.GetProperty("parent").GetProperty("subscription_item_details");
+                Assert.True(details.GetProperty("proration").GetBoolean());
+                Assert.True(SameValue(firstItem.Id, details.GetProperty("subscription_item").GetString()), "Recovered line did not match the changed item.");
+                Assert.True(SameValue(firstPrice, data.GetProperty("pricing").GetProperty("price_details").GetProperty("price").GetString()),
+                    "Recovered line did not match the changed price.");
+            }
+            Assert.Contains(recoveredInvoice.Lines.Data, item => item.Amount < 0 && item.RawJsonElement!.Value.GetProperty("quantity_decimal").GetString() == "1");
+            Assert.Contains(recoveredInvoice.Lines.Data, item => item.Amount > 0 && item.RawJsonElement!.Value.GetProperty("quantity_decimal").GetString() == "2");
             Assert.True(recovered.Metadata.TryGetValue(StripeSubscriptionChangeSubmission.OperationMarkerKey, out var marker) &&
                 string.Equals(pendingRequest.OperationMarker, marker, StringComparison.Ordinal));
             var pendingKey = StripeOperationHelpers.Request("subscription-change", accountId, pendingRequest.OperationId).IdempotencyKey;
