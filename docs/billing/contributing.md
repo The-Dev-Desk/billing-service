@@ -322,6 +322,28 @@ is not an atomic guarantee for a later portal action. Entitlement changes,
 auditing, customer communications, and production-safe cancellation policy
 enforcement are not implemented. Do not use this flow for real customers.
 
+An opt-in sandbox integration test verifies that the Stripe gateway rejects a
+different customer, creates a cancellation deep link, and leaves the synthetic
+subscription active and unscheduled for cancellation when the link is not
+opened. It does not exercise Billing authorization, a hosted customer action,
+webhook delivery, or entitlement changes. The test creates a dedicated portal
+configuration and attempts to deactivate it and delete its synthetic customer
+even on failure. Stripe retains the inactive configuration and may retain test
+invoices or other artifacts. A customer or configuration creation or cleanup
+failure includes a random probe marker for locating the test resources; do not
+remove unrelated resources.
+
+To run it in a dedicated sandbox, set `BILLING_STRIPE_SANDBOX_TESTS=true`,
+`BILLING_STRIPE_SANDBOX_KEY` to a full test secret key, and
+`BILLING_STRIPE_SANDBOX_PRICE_ONE` to a compatible recurring licensed test
+price through a trusted process-level method. Never put the key in shell
+history, source, logs, screenshots, or chat. Verify that the test passes
+rather than skips, and unset the variables afterward:
+
+```powershell
+dotnet test .\tests\Billing.IntegrationTests\Billing.IntegrationTests.csproj --filter "FullyQualifiedName~StripeCancellationPortalSandboxTests"
+```
+
 For read-only test-mode subscription queries, enable payer routes, configure a
 Stripe test key, and set `Billing:Subscriptions:Enabled=true`. An authorized
 payer owner can call `GET /v1/billing-accounts/{accountId}/subscriptions`.

@@ -1,8 +1,8 @@
-using System.Text.Json;
 using Billing.Application.Payments;
 using Billing.Infrastructure.Payments;
 using Stripe;
 using Xunit;
+using static Billing.IntegrationTests.Payments.StripeSandboxTestSupport;
 
 namespace Billing.IntegrationTests.Payments;
 
@@ -156,18 +156,4 @@ public sealed class StripeSubscriptionChangeSandboxTests
         }
     }
 
-    private static string RequiredSetting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value && value == value.Trim()
-        ? value : throw new InvalidOperationException($"The required sandbox setting {name} is missing or invalid.");
-
-    private static async Task<T> ProviderAsync<T>(Func<Task<T>> operation, string stage)
-    {
-        try
-        {
-            return await operation();
-        }
-        catch (Exception exception) when (exception is StripeException or HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
-        {
-            throw new InvalidOperationException($"Stripe sandbox test failed during {stage}; inspect the sandbox without exposing provider responses.");
-        }
-    }
 }
