@@ -99,6 +99,10 @@ backward compatibility: the service has not been deployed.
 	proposes a container CI build and smoke test. Its corrected workflow passed on
   GitHub; the exact CI script also passed local normal and negative checks.
   Terraform, Azure deployment, and the rest of phase 7 remain incomplete.
+- Manual development webhook recovery records the operator's database identities,
+  reason, event type, and prior failure atomically with requeuing. This is not a
+  tamper-proof audit or proof of successful processing; independent SQL auditing,
+  restricted permissions, retention, and production recovery remain outstanding.
 
 ## Delivery and cost guardrails
 
