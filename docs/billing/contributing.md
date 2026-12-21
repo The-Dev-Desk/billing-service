@@ -688,9 +688,9 @@ on billing accounts and external operations, `SELECT` and `UPDATE` on the inbox,
 and `SELECT`, `INSERT`, and `UPDATE` on the three projection tables. It also verifies
 the application locks under that user. This does not cover the separate inbox
 receiver or other API operations, Azure SQL identities, migrations, or a full
-runtime permission review. Clock coordination, alerts,
-operational audit, throughput, and an automated recovery tool remain release
-requirements. Snapshots reference their last event, so do not delete inbox rows
+runtime permission review. Clock coordination, alerts, independent operational
+auditing, throughput, and an automated recovery tool remain release requirements.
+Snapshots reference their last event, so do not delete inbox rows
 without an approved retention design.
 
 The Development worker emits the .NET meter `Billing.WebhookReconciliation`
@@ -757,16 +757,24 @@ WHERE [ProcessingState] = 'failed';
 
 After investigating and correcting the cause, a database operator may retry a
 specific verified event using the same lock as its projection. Replace the
-placeholders with the exact event ID and `refund`, `dispute`, or `checkout`;
-this procedure does not provide an audit trail and is not a production
-recovery process.
+placeholders with the exact event ID, `refund`, `dispute`, or `checkout`, and a
+short, non-sensitive reason. The operator needs access to update the inbox and
+insert audit records. The transaction records the event ID, type, prior failure,
+reason, database identities, and time without copying the payload. This local
+record is not tamper-proof: privileged operators can bypass or change it. Secure
+database access, independent SQL auditing, retention, and a production recovery
+process are still required. Requeuing does not prove successful reconciliation.
 
 ```sql
 DECLARE @eventId nvarchar(255) = N'evt_REPLACE_WITH_TEST_EVENT_ID';
 DECLARE @projection varchar(16) = 'refund';
+DECLARE @reason nvarchar(max) = N'REPLACE_WITH_NON_SENSITIVE_REASON';
 DECLARE @lockResult int;
 IF @projection NOT IN ('refund', 'dispute', 'checkout')
 	THROW 50000, 'Invalid reconciliation projection.', 1;
+IF @reason IS NULL OR LEN(LTRIM(RTRIM(@reason))) = 0 OR DATALENGTH(@reason) > 512
+	OR @reason = N'REPLACE_WITH_NON_SENSITIVE_REASON'
+	THROW 50003, 'A nonempty recovery reason of at most 256 characters is required.', 1;
 DECLARE @resource nvarchar(255) = CASE @projection
 	WHEN 'refund' THEN N'Billing.RefundReconciliation'
 	WHEN 'dispute' THEN N'Billing.DisputeReconciliation'
@@ -781,9 +789,15 @@ BEGIN
 	ROLLBACK TRANSACTION;
 	THROW 50001, 'Could not acquire the reconciliation lock.', 1;
 END;
+DECLARE @recovered TABLE (
+	[EventReference] nvarchar(255), [EventType] nvarchar(255),
+	[PreviousAttemptCount] int, [PreviousFailureCategory] varchar(32)
+);
 UPDATE [StripeWebhookEvents]
 SET [ProcessingState] = NULL, [AttemptCount] = 0, [NextAttemptAt] = NULL,
 	[LastFailureCategory] = NULL
+OUTPUT deleted.[Reference], deleted.[EventType], deleted.[AttemptCount], deleted.[LastFailureCategory]
+	INTO @recovered
 WHERE [Reference] = @eventId AND [ProcessingState] = 'failed' AND
 	((@projection = 'refund' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
 		('refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'))
@@ -797,6 +811,12 @@ BEGIN
 	ROLLBACK TRANSACTION;
 	THROW 50002, 'No matching failed event was found for this projection.', 1;
 END;
+INSERT INTO [StripeWebhookRecoveryAudits]
+	([EventReference], [EventType], [Projection], [PreviousAttemptCount], [PreviousFailureCategory],
+	 [Reason], [OriginalLogin], [DatabasePrincipal], [RecoveredAt])
+SELECT [EventReference], [EventType], @projection, [PreviousAttemptCount], [PreviousFailureCategory],
+	@reason, ORIGINAL_LOGIN(), USER_NAME(), SYSUTCDATETIME()
+FROM @recovered;
 COMMIT TRANSACTION;
 ```
 
