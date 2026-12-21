@@ -10,16 +10,20 @@ internal sealed class WebhookReconciliationWorker : BackgroundService
     private readonly IServiceScopeFactory scopes;
     private readonly IConfiguration configuration;
     private readonly ILogger<WebhookReconciliationWorker> logger;
+    private readonly WebhookReconciliationMetrics metrics;
 
     /// <summary>Creates a webhook reconciliation worker.</summary>
     /// <param name="scopes">The service scope factory.</param>
     /// <param name="configuration">The API configuration.</param>
     /// <param name="logger">The worker logger.</param>
-    public WebhookReconciliationWorker(IServiceScopeFactory scopes, IConfiguration configuration, ILogger<WebhookReconciliationWorker> logger)
+    /// <param name="metrics">The reconciliation metrics.</param>
+    public WebhookReconciliationWorker(IServiceScopeFactory scopes, IConfiguration configuration, ILogger<WebhookReconciliationWorker> logger,
+        WebhookReconciliationMetrics metrics)
     {
         this.scopes = scopes;
         this.configuration = configuration;
         this.logger = logger;
+        this.metrics = metrics;
     }
 
     /// <inheritdoc />
@@ -36,10 +40,13 @@ internal sealed class WebhookReconciliationWorker : BackgroundService
                 var disputes = scope.ServiceProvider.GetRequiredService<IDisputeEventProcessor>();
                 var checkouts = scope.ServiceProvider.GetRequiredService<ICheckoutCompletionEventProcessor>();
                 var refundResult = await refunds.ProcessNextAsync(stoppingToken);
+                metrics.Record(WebhookProjection.Refund, refundResult);
                 LogOutcome(refundResult, "refund");
                 var disputeResult = await disputes.ProcessNextAsync(stoppingToken);
+                metrics.Record(WebhookProjection.Dispute, disputeResult);
                 LogOutcome(disputeResult, "dispute");
                 var checkoutResult = await checkouts.ProcessNextAsync(stoppingToken);
+                metrics.Record(WebhookProjection.Checkout, checkoutResult);
                 LogOutcome(checkoutResult, "checkout completion");
                 if ((refundResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
                     (disputeResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&

@@ -39,7 +39,7 @@ backward compatibility: the service has not been deployed.
   sandbox had no Stripe v1 webhook endpoints or v2 event destinations when
   inspected; forwarding or a new destination is still needed for delivery.
 - A real Checkout payment and a complete portal lifecycle have not been
-	verified. A provider-only sandbox test confirmed that creating a restricted
+  verified. A provider-only sandbox test confirmed that creating a restricted
   cancellation session leaves a synthetic subscription unchanged; it did not
   exercise the hosted customer action or Billing authorization. Subscription
   changes, seat enforcement, and entitlement handling are not implemented.
@@ -52,6 +52,9 @@ backward compatibility: the service has not been deployed.
   connectivity independently of process liveness. It does not establish schema,
   provider, worker, or end-to-end billing readiness; production monitoring and
   alerting remain incomplete.
+- The Development webhook worker emits bounded, identifier-free counters for
+  committed processing, retry, and failure outcomes. Export, alerts, backlog
+  monitoring, and production readiness remain outstanding.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
   competing writes; Identity membership is checked on assignment. This is not

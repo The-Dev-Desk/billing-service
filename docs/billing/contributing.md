@@ -688,6 +688,18 @@ operational audit, throughput, and an automated recovery tool remain release
 requirements. Snapshots reference their last event, so do not delete inbox rows
 without an approved retention design.
 
+The Development worker emits the .NET meter `Billing.WebhookReconciliation`
+and counter `billing.webhook.reconciliation.attempts`. Its only dimensions are
+`projection` (`refund`, `dispute`, or `checkout`) and `outcome` (`processed`,
+`retry`, or `failed`). It counts committed attempts, not idle or lock-contended
+polls, and contains no event, payer, or customer identifiers. A retry or failure
+is not a successful reconciliation. Counters are process-local and reset on
+restart; a process or collector failure can lose measurements. They are not a
+durable audit record, do not report the current backlog, and do not prove that
+the worker is running. No exporter, monitoring service, or alerts are configured
+here. A separately approved collector and alerting setup may incur costs and is
+still required before relying on these signals operationally.
+
 For **development test data only**, an authorized database operator can inspect
 failed records without selecting their sensitive payloads:
 
