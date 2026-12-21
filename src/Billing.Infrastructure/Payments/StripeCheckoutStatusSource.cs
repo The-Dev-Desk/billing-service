@@ -23,13 +23,22 @@ public sealed class StripeCheckoutStatusSource : ICheckoutStatusSource
         if (string.IsNullOrWhiteSpace(customerReference))
             throw new ArgumentException("A customer reference is required.", nameof(customerReference));
         var session = await new Stripe.Checkout.SessionService(client).GetAsync(reference, cancellationToken: cancellationToken);
+        bool liveMode;
+        try
+        {
+            liveMode = StripeResponseFields.RequiredBoolean(session, "livemode");
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidDataException("Stripe returned a Checkout session without valid mode information.", exception);
+        }
         if (!string.Equals(session.Id, reference, StringComparison.Ordinal) ||
             !string.Equals(session.CustomerId, customerReference, StringComparison.Ordinal) ||
-            session.Mode != "subscription" || StripeResponseFields.RequiredBoolean(session, "livemode") ||
+            session.Mode != "subscription" || liveMode ||
             session.Status is not ("open" or "complete" or "expired") ||
             session.PaymentStatus is not ("paid" or "unpaid" or "no_payment_required") ||
             !SubscriptionQueryService.IsValidCursor(session.SubscriptionId))
-            throw new InvalidOperationException("Stripe returned an invalid or mismatched Checkout session.");
+            throw new InvalidDataException("Stripe returned an invalid or mismatched Checkout session.");
         return new CheckoutSessionStatus(session.Id, session.Status, session.PaymentStatus, session.SubscriptionId);
     }
 }

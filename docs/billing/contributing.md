@@ -480,7 +480,9 @@ quantity drift, a pending or unknown pending-update state, and requests with no
 provider item changes return 409. This is
 not a way to reallocate seats between organizations without changing provider
 totals. The Stripe key must be permitted to retrieve prices and subscriptions,
-list subscription items, and create invoice previews.
+list subscription items, and create invoice previews. After authorization, the
+subscription read, price validation, and invoice preview share a 20-second
+provider timeout; an upstream timeout returns 503.
 
 The returned `amountDue` and `total` are the provider's estimated **next
 invoice**, which can include other pending charges, credits, discounts, and
@@ -568,6 +570,10 @@ rejected. Future changes must retain support for both provider request versions 
 integrate the complete request with authorization and reconciliation before use.
 The existing preview uses a different proration
 policy and is not an exact quote for this submission. No endpoint invokes it.
+Stripe notes that a pending update can be applied without successful payment when
+a paused subscription resumes to active or past due. Therefore even a verified
+pending-update-applied event is not, by itself, proof of payment. See
+[Stripe pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates).
 No snapshot allocates seats or grants entitlements.
 Unsupported events, including `invoice.upcoming`, `invoice.deleted`, and `charge.refunded`, remain
 in the inbox for future processing.
@@ -577,7 +583,11 @@ application lock, including while waiting for Stripe. The worker handles the
 six projections sequentially; a slow provider call can delay the others.
 Transient database errors reported by the provider are logged without exception
 details and retried after five seconds with a fresh scope; other unexpected
-database errors stop the host and require investigation. This is not a
+database or application errors stop the host and require investigation. The
+in-flight inbox transaction is rolled back, leaving the event unprocessed rather
+than marking an unexpected Checkout provider error as permanently invalid.
+Host-level exception logging can contain sensitive diagnostic data and must be
+controlled before deployment. This is not a
 production monitoring or recovery strategy.
 Provider calls are limited to 20
 seconds; failed attempts are retried after 30, 60, 120, and 240 seconds, then
