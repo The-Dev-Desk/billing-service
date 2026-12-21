@@ -25,6 +25,9 @@ backward compatibility: the service has not been deployed.
 
 - The Stripe test prices and the configured payment-method portal were checked
   against the sandbox. A separate local database has the clean initial migration.
+- An undeployed Terraform foundation describes a separate Billing database and an
+  internal, billing-disabled Container App using shared Azure infrastructure.
+  Mocked plan tests and CI do not establish that Azure resources exist or work.
 - Identity trust settings were copied to Billing's local User Secrets. Identity's
   Development settings leave tenant MFA enforcement off unless overridden;
   Billing requires recent MFA evidence. Do not weaken this check for testing.
