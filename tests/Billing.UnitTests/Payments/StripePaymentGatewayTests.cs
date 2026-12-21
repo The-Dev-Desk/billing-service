@@ -310,6 +310,41 @@ public sealed class StripePaymentGatewayTests
         Assert.Equal("in_test_1", page.NextCursor);
     }
 
+    /// <summary>Maps subscription invoice parents on the supported invoice reader.</summary>
+    /// <param name="parent">The provider parent JSON value.</param>
+    /// <param name="expected">The expected subscription reference, when supplied.</param>
+    [Theory]
+    [InlineData("null", null)]
+    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_test_1\"}}", "sub_test_1")]
+    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":{\"id\":\"sub_test_1\",\"object\":\"subscription\"}}}", "sub_test_1")]
+    [InlineData("{\"type\":\"quote_details\",\"quote_details\":{\"quote\":\"qt_test_1\"}}", null)]
+    public async Task ListInvoices_MapsParent(string parent, string? expected)
+    {
+        using var handler = new RecordingHandler($$"""
+            {"object":"list","has_more":false,"data":[{"id":"in_test_1","object":"invoice","customer":"cus_test_1","status":"paid","currency":"usd",
+            "livemode":false,"amount_due":1200,"amount_paid":1200,"created":1700000000,"parent":{{parent}}}]}
+            """);
+        var page = await InvoiceReader(handler).ListAsync("cus_test_1", null, CancellationToken.None);
+        Assert.Equal(expected, Assert.Single(page.Invoices).SubscriptionReference);
+    }
+
+    /// <summary>Rejects unsupported or incomplete invoice parent associations.</summary>
+    /// <param name="parent">The invalid provider parent JSON value.</param>
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"type\":\"unknown\"}")]
+    [InlineData("{\"type\":\"quote_details\"}")]
+    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{}}")]
+    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_bad/value\"}}")]
+    public async Task ListInvoices_RejectsInvalidParent(string parent)
+    {
+        using var handler = new RecordingHandler($$"""
+            {"object":"list","has_more":false,"data":[{"id":"in_test_1","object":"invoice","customer":"cus_test_1","status":"paid","currency":"usd",
+            "livemode":false,"amount_due":1200,"amount_paid":1200,"created":1700000000,"parent":{{parent}}}]}
+            """);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => InvoiceReader(handler).ListAsync("cus_test_1", null, CancellationToken.None));
+    }
+
     /// <summary>Rejects invoice pages with inconsistent customers, missing financial fields, or unsafe hosted URLs.</summary>
     [Theory]
     [InlineData("{\"object\":\"list\",\"has_more\":true,\"data\":[]}")]
@@ -578,103 +613,6 @@ public sealed class StripePaymentGatewayTests
         await Assert.ThrowsAsync<SubscriptionAccessException>(() => Reader(handler).ListItemsAsync("cus_test_1", "sub_missing", null, CancellationToken.None));
     }
 
-    /// <summary>Retrieves current test-mode subscription state for reconciliation.</summary>
-    [Fact]
-    public async Task GetSubscriptionState_MapsCurrentProviderState()
-    {
-        using var handler = new RecordingHandler("""
-            {"id":"sub_test_1","object":"subscription","customer":"cus_test_1","status":"past_due",
-            "livemode":false,"cancel_at_period_end":true,"cancel_at":1702592000,
-            "pending_update":{"expires_at":1705184000}}
-            """);
-        var state = await StateSource(handler).GetAsync("sub_test_1", CancellationToken.None);
-        Assert.Equal("/v1/subscriptions/sub_test_1", handler.Path);
-        Assert.Equal("cus_test_1", state.CustomerReference);
-        Assert.Equal("past_due", state.Status);
-        Assert.True(state.CancelAtPeriodEnd);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1702592000).UtcDateTime, state.CancelAt);
-        Assert.True(state.HasPendingUpdate);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1705184000), state.PendingUpdateExpiresAt);
-    }
-
-    /// <summary>Rejects live-mode, incomplete, or mismatched subscription responses.</summary>
-    [Theory]
-    [InlineData("{\"id\":\"sub_test_1\",\"object\":\"subscription\",\"customer\":\"cus_test_1\",\"status\":\"active\",\"livemode\":true,\"cancel_at_period_end\":false}")]
-    [InlineData("{\"id\":\"sub_test_1\",\"object\":\"subscription\",\"customer\":\"cus_test_1\",\"status\":\"active\",\"cancel_at_period_end\":false}")]
-    [InlineData("{\"id\":\"sub_test_1\",\"object\":\"subscription\",\"customer\":\"cus_test_1\",\"status\":\"active\",\"livemode\":false}")]
-    [InlineData("{\"id\":\"sub_other\",\"object\":\"subscription\",\"customer\":\"cus_test_1\",\"status\":\"active\",\"livemode\":false,\"cancel_at_period_end\":false}")]
-    public async Task GetSubscriptionState_RejectsInvalidProviderResponse(string response)
-    {
-        using var handler = new RecordingHandler(response);
-        await Assert.ThrowsAsync<InvalidDataException>(() => StateSource(handler).GetAsync("sub_test_1", CancellationToken.None));
-    }
-
-    /// <summary>Retrieves a current test-mode invoice for reconciliation.</summary>
-    [Fact]
-    public async Task GetInvoiceState_MapsCurrentProviderState()
-    {
-        using var handler = new RecordingHandler("""
-            {"id":"in_test_1","object":"invoice","customer":"cus_test_1","status":"paid","currency":"usd",
-            "livemode":false,"amount_due":1200,"amount_paid":1200,"created":1700000000}
-            """);
-        var state = await InvoiceStateSource(handler).GetAsync("in_test_1", CancellationToken.None);
-        Assert.Equal("/v1/invoices/in_test_1", handler.Path);
-        Assert.Equal("cus_test_1", state.CustomerReference);
-        Assert.Equal("paid", state.Invoice.Status);
-        Assert.Equal("usd", state.Invoice.Currency);
-        Assert.Equal(1200, state.Invoice.AmountDue);
-        Assert.Equal(1200, state.Invoice.AmountPaid);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1700000000), state.Invoice.CreatedAt);
-    }
-
-    /// <summary>Maps subscription invoice parents without treating a missing parent as proof of absence.</summary>
-    /// <param name="parent">The provider parent JSON value.</param>
-    /// <param name="expected">The expected subscription reference, when supplied.</param>
-    [Theory]
-    [InlineData("null", null)]
-    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_test_1\"}}", "sub_test_1")]
-    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":{\"id\":\"sub_test_1\",\"object\":\"subscription\"}}}", "sub_test_1")]
-    [InlineData("{\"type\":\"quote_details\",\"quote_details\":{\"quote\":\"qt_test_1\"}}", null)]
-    public async Task GetInvoiceState_MapsParent(string parent, string? expected)
-    {
-        using var handler = new RecordingHandler($$"""
-            {"id":"in_test_1","object":"invoice","customer":"cus_test_1","status":"paid","currency":"usd",
-            "livemode":false,"amount_due":1200,"amount_paid":1200,"created":1700000000,"parent":{{parent}}}
-            """);
-        var state = await InvoiceStateSource(handler).GetAsync("in_test_1", CancellationToken.None);
-        Assert.Equal(expected, state.Invoice.SubscriptionReference);
-    }
-
-    /// <summary>Rejects unsupported or incomplete invoice parent associations.</summary>
-    /// <param name="parent">The invalid provider parent JSON value.</param>
-    [Theory]
-    [InlineData("{}")]
-    [InlineData("{\"type\":\"unknown\"}")]
-    [InlineData("{\"type\":\"quote_details\"}")]
-    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{}}")]
-    [InlineData("{\"type\":\"subscription_details\",\"subscription_details\":{\"subscription\":\"sub_bad/value\"}}")]
-    public async Task GetInvoiceState_RejectsInvalidParent(string parent)
-    {
-        using var handler = new RecordingHandler($$"""
-            {"id":"in_test_1","object":"invoice","customer":"cus_test_1","status":"paid","currency":"usd",
-            "livemode":false,"amount_due":1200,"amount_paid":1200,"created":1700000000,"parent":{{parent}}}
-            """);
-        await Assert.ThrowsAsync<InvalidDataException>(() => InvoiceStateSource(handler).GetAsync("in_test_1", CancellationToken.None));
-    }
-
-    /// <summary>Rejects live-mode, incomplete, mismatched, and invalid invoice responses.</summary>
-    [Theory]
-    [InlineData("{\"id\":\"in_test_1\",\"object\":\"invoice\",\"customer\":\"cus_test_1\",\"livemode\":true}")]
-    [InlineData("{\"id\":\"in_test_1\",\"object\":\"invoice\",\"customer\":\"cus_test_1\"}")]
-    [InlineData("{\"id\":\"in_other\",\"object\":\"invoice\",\"customer\":\"cus_test_1\",\"livemode\":false}")]
-    [InlineData("{\"id\":\"in_test_1\",\"object\":\"invoice\",\"customer\":\"cus_test_1\",\"livemode\":false,\"status\":\"open\",\"currency\":\"usd\",\"amount_due\":0,\"created\":1700000000}")]
-    [InlineData("{\"id\":\"in_test_1\",\"object\":\"invoice\",\"customer\":\"cus_test_1\",\"livemode\":false,\"status\":\"open\",\"currency\":\"usd\",\"amount_due\":0,\"amount_paid\":0,\"created\":253402300800}")]
-    public async Task GetInvoiceState_RejectsInvalidProviderResponse(string response)
-    {
-        using var handler = new RecordingHandler(response);
-        await Assert.ThrowsAsync<InvalidDataException>(() => InvoiceStateSource(handler).GetAsync("in_test_1", CancellationToken.None));
-    }
-
     /// <summary>Reads the current status of the payer's test-mode Checkout session.</summary>
     [Fact]
     public async Task GetCheckoutStatus_MapsCurrentSession()
@@ -759,18 +697,6 @@ public sealed class StripePaymentGatewayTests
     {
         var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
         return new StripeInvoiceReader(new StripeClient("sk_test_not_a_real_key", httpClient: http));
-    }
-
-    private static StripeSubscriptionStateSource StateSource(HttpMessageHandler handler)
-    {
-        var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
-        return new StripeSubscriptionStateSource(new StripeClient("sk_test_not_a_real_key", httpClient: http));
-    }
-
-    private static StripeInvoiceStateSource InvoiceStateSource(HttpMessageHandler handler)
-    {
-        var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
-        return new StripeInvoiceStateSource(new StripeClient("sk_test_not_a_real_key", httpClient: http));
     }
 
     private static StripeCheckoutStatusSource CheckoutStatusSource(HttpMessageHandler handler)

@@ -41,11 +41,14 @@ API does not apply them automatically. The webhook inbox contains original
 payloads that may include customer information. Restrict database access and
 establish retention and deletion policies before use.
 
-The authority migration explicitly refuses to run on a database with existing
-accounts: a reviewed authority backfill is required instead of assigning an
-arbitrary owner. Do not clear existing data to make a migration succeed.
+The initial migration is a clean baseline for a fresh development database; it
+does not upgrade databases created with the earlier undeployed migration history.
+Do not clear existing data to make a migration succeed.
 
 ## Local sandbox secrets
+
+For a step-by-step Stripe sandbox, test-price, and local webhook-forwarding
+setup, see the [Stripe sandbox setup guide](stripe-sandbox.md).
 
 The API project already has a User Secrets ID. In Visual Studio, right-click
 `Billing.Api` and select **Manage User Secrets**. Add the following entries to
@@ -197,8 +200,8 @@ the operation ID, proposed organization/module seat counts, and whether a
 session reference was recorded; it excludes provider price IDs and redirect
 URLs. A false `sessionRecorded` value does not prove that Stripe created no
 session. This is the request as journaled, not a current subscription
-allocation, payment confirmation, billable-user count, or entitlement. Older
-version-1 and malformed journal entries are rejected rather than inferred.
+allocation, payment confirmation, billable-user count, or entitlement. Malformed
+journal entries are rejected rather than inferred.
 
 With Checkout enabled, an authorized payer owner can call
 `GET /v1/billing-accounts/{accountId}/checkout` to read the recorded current
@@ -236,9 +239,6 @@ Stripe; a cancelled browser flow is not sufficient until its session expires.
 This development-only flow is not a production duplicate-subscription guarantee.
 Stored session URLs, retired request data, and webhook payloads require
 restricted database access and a retention policy.
-Checkout journal entries created before price aggregation used version 1 and
-conflict with the current version 2 request; reconcile those test records
-manually rather than deleting them or retrying with changed provider parameters.
 
 For a test-mode payment-method update flow, enable payer routes and set
 `Billing:Portal:Enabled=true`, `Billing:Stripe:SecretKey` to a test key,
@@ -389,16 +389,7 @@ automatic inbox retention.
 
 To enable the optional reconciliation worker, also enable payer endpoints,
 set `Billing:WebhookProcessing:Enabled=true`, and configure a Stripe test key
-with permission to retrieve Checkout sessions, subscriptions, invoices, payment intents, refunds, disputes, and charges. The worker handles
-`customer.subscription.*` and the following invoice event types:
-`invoice.created`, `invoice.updated`, `invoice.finalized`,
-`invoice.finalization_failed`, `invoice.paid`, `invoice.payment_succeeded`,
-`invoice.payment_failed`, `invoice.payment_action_required`, `invoice.voided`,
-and `invoice.marked_uncollectible`. It also handles
-`payment_intent.amount_capturable_updated`, `payment_intent.canceled`,
-`payment_intent.created`, `payment_intent.partially_funded`,
-`payment_intent.payment_failed`, `payment_intent.processing`,
-`payment_intent.requires_action`, and `payment_intent.succeeded`. It also handles
+with permission to retrieve Checkout sessions, refunds, disputes, and charges. The worker handles
 `refund.created`, `refund.updated`, `refund.failed`, and `charge.refund.updated`.
 It also handles `charge.dispute.created`, `charge.dispute.updated`,
 `charge.dispute.closed`, `charge.dispute.funds_withdrawn`, and
@@ -408,18 +399,8 @@ It also handles `checkout.session.completed`,
 `checkout.session.async_payment_failed` for journaled Checkout sessions.
 For each supported event, it fetches current Stripe state
 instead of trusting the event's potentially stale snapshot, verifies the test
-mode and journaled customer association, and atomically stores a snapshot and
-the processed event state. The invoice snapshot records provider-reported
-status, currency, amounts due and paid, creation time, and provider-reported
-subscription reference when supplied, but not the hosted
-invoice URL. A later missing or different reference for an already-associated
-invoice fails reconciliation for investigation. It is not a payment ledger: a paid invoice need not mean a card
-was charged, and disputes, credits, and later changes require further
-reconciliation. The payment intent snapshot records its status, currency,
-intended and received amounts, and creation time, but no client secret or
-payment method. It does not link the intent to an invoice, record refunds or
-disputes, or constitute a payment ledger. Payment intents without a customer
-cannot be associated with a payer and fail processing. For refunds, the worker
+mode and journaled customer association, and atomically stores the association
+or snapshot and the processed event state. For refunds, the worker
 retrieves the refund and its charge, verifies the charge is test-mode and its
 customer matches the journal, and stores the refund status, amount, currency,
 charge, optional payment intent, and creation time. Refunds without a supported
@@ -448,8 +429,7 @@ An authorized caller can read an association at
 The caller must currently own the payer and every organization in the stored
 proposal, and each must remain linked. The result contains the session,
 subscription, original proposed seats, `refreshedAt`, and `paymentStatus`.
-The status is `paid`, `unpaid`, `no_payment_required`, or null for older records
-that have not been refreshed. It is an observation at `refreshedAt`, can be
+The status is `paid`, `unpaid`, or `no_payment_required`. It is an observation at `refreshedAt`, can be
 stale, and does not establish ongoing payment, settlement, or entitlements.
 A 404 may mean the
 worker has not processed the event; it does not prove that no subscription
@@ -516,7 +496,7 @@ submission response, if reported. `observedPendingMarkerMatches` is true if
 that response's pending-update metadata contained the expected operation marker;
 false means an explicitly reported metadata object did not contain that marker
 or contained a different value. Null means the observation was unavailable or
-not applicable, including older requests, missing metadata, and responses without
+not applicable, including missing metadata and responses without
 a pending update. This response-time observation can be stale and is not proof
 of payment, application, or causation. It excludes Stripe price, customer, item, and
 invoice identifiers. It does not retrieve current Stripe state: the observation
@@ -557,8 +537,7 @@ version `2026-05-27.dahlia`; the installed SDK currently sends
 SDK upgrade or deployment. Metadata is mutable and can be stale, absent, or
 overwritten: it is only a correlation aid, not proof of payment, application,
 or causation. See [Stripe's pending-update metadata change](https://docs.stripe.com/changelog/dahlia/2026-05-27/pending-subscription-update-metadata).
-The strict parser restores both version-one and version-two provider requests
-exactly for retries; version-one retries do not add or clear metadata.
+The strict parser restores version-two provider requests exactly for retries.
 A separate internal version-one journal request binds that provider request to the
 recorded Checkout session, prior item identifiers, prices and quantities, and the
 server-resolved desired organization allocations. It verifies that the provider
@@ -575,12 +554,17 @@ a paused subscription resumes to active or past due. Therefore even a verified
 pending-update-applied event is not, by itself, proof of payment. See
 [Stripe pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates).
 No snapshot allocates seats or grants entitlements.
-Unsupported events, including `invoice.upcoming`, `invoice.deleted`, and `charge.refunded`, remain
-in the inbox for future processing.
+Subscription, invoice, payment-intent, and other unsupported events remain in
+the inbox unprocessed. The initial migration does not create subscription,
+invoice, or payment-intent snapshot tables; their query endpoints read Stripe.
+The undeployed migration history was replaced with a clean initial baseline. Use a
+fresh development database with it; it does not upgrade databases created with the
+earlier migration history. Do not delete an existing database without first
+confirming its contents and obtaining the appropriate authorization.
 
 Workers serialize each projection through a separate transaction-owned SQL
 application lock, including while waiting for Stripe. The worker handles the
-six projections sequentially; a slow provider call can delay the others.
+three projections sequentially; a slow provider call can delay the others.
 Transient database errors reported by the provider are logged without exception
 details and retried after five seconds with a fresh scope; other unexpected
 database or application errors stop the host and require investigation. The
@@ -596,9 +580,9 @@ conflicting payer associations fail immediately. A failure is logged without
 payloads or credentials; `LastFailureCategory` on the inbox row records a
 non-sensitive diagnostic category. Non-transient database failures stop the host
 instead of silently acknowledging processing. A disposable SQL Server
-integration test verifies all six projections using a database user with `SELECT`
+integration test verifies all three projections using a database user with `SELECT`
 on billing accounts and external operations, `SELECT` and `UPDATE` on the inbox,
-and `SELECT`, `INSERT`, and `UPDATE` on the six projection tables. It also verifies
+and `SELECT`, `INSERT`, and `UPDATE` on the three projection tables. It also verifies
 the application locks under that user. This does not cover the separate inbox
 receiver or other API operations, Azure SQL identities, migrations, or a full
 runtime permission review. Clock coordination, alerts,
@@ -617,20 +601,17 @@ WHERE [ProcessingState] = 'failed';
 
 After investigating and correcting the cause, a database operator may retry a
 specific verified event using the same lock as its projection. Replace the
-placeholders with the exact event ID and `subscription`, `invoice`, `payment-intent`, `refund`, `dispute`, or `checkout`;
+placeholders with the exact event ID and `refund`, `dispute`, or `checkout`;
 this procedure does not provide an audit trail and is not a production
 recovery process.
 
 ```sql
 DECLARE @eventId nvarchar(255) = N'evt_REPLACE_WITH_TEST_EVENT_ID';
-DECLARE @projection varchar(16) = 'subscription';
+DECLARE @projection varchar(16) = 'refund';
 DECLARE @lockResult int;
-IF @projection NOT IN ('subscription', 'invoice', 'payment-intent', 'refund', 'dispute', 'checkout')
+IF @projection NOT IN ('refund', 'dispute', 'checkout')
 	THROW 50000, 'Invalid reconciliation projection.', 1;
 DECLARE @resource nvarchar(255) = CASE @projection
-	WHEN 'subscription' THEN N'Billing.SubscriptionReconciliation'
-	WHEN 'invoice' THEN N'Billing.InvoiceReconciliation'
-	WHEN 'payment-intent' THEN N'Billing.PaymentIntentReconciliation'
 	WHEN 'refund' THEN N'Billing.RefundReconciliation'
 	WHEN 'dispute' THEN N'Billing.DisputeReconciliation'
 	ELSE N'Billing.CheckoutCompletionReconciliation' END;
@@ -648,16 +629,7 @@ UPDATE [StripeWebhookEvents]
 SET [ProcessingState] = NULL, [AttemptCount] = 0, [NextAttemptAt] = NULL,
 	[LastFailureCategory] = NULL
 WHERE [Reference] = @eventId AND [ProcessingState] = 'failed' AND
-	((@projection = 'subscription' AND [EventType] COLLATE Latin1_General_100_BIN2 LIKE 'customer.subscription.%')
-	OR (@projection = 'invoice' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
-		('invoice.created', 'invoice.updated', 'invoice.finalized', 'invoice.finalization_failed', 'invoice.paid',
-		'invoice.payment_succeeded', 'invoice.payment_failed', 'invoice.payment_action_required', 'invoice.voided',
-		'invoice.marked_uncollectible'))
-	OR (@projection = 'payment-intent' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
-		('payment_intent.amount_capturable_updated', 'payment_intent.canceled', 'payment_intent.created',
-		'payment_intent.partially_funded', 'payment_intent.payment_failed', 'payment_intent.processing',
-		'payment_intent.requires_action', 'payment_intent.succeeded'))
-	OR (@projection = 'refund' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
+	((@projection = 'refund' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
 		('refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated'))
 	OR (@projection = 'dispute' AND [EventType] COLLATE Latin1_General_100_BIN2 IN
 		('charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed',

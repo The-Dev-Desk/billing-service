@@ -23,35 +23,18 @@ public sealed class WebhookRecoveryDocumentationTests
     /// <param name="projection">The matching reconciliation projection.</param>
     /// <param name="wrongProjection">The nonmatching reconciliation projection.</param>
     [Theory]
-    [InlineData("customer.subscription.updated", "subscription", "invoice")]
-    [InlineData("invoice.created", "invoice", "subscription")]
-    [InlineData("invoice.updated", "invoice", "subscription")]
-    [InlineData("invoice.finalized", "invoice", "subscription")]
-    [InlineData("invoice.finalization_failed", "invoice", "subscription")]
-    [InlineData("invoice.paid", "invoice", "subscription")]
-    [InlineData("invoice.payment_succeeded", "invoice", "subscription")]
-    [InlineData("invoice.payment_failed", "invoice", "subscription")]
-    [InlineData("invoice.payment_action_required", "invoice", "subscription")]
-    [InlineData("invoice.voided", "invoice", "subscription")]
-    [InlineData("invoice.marked_uncollectible", "invoice", "subscription")]
-    [InlineData("payment_intent.amount_capturable_updated", "payment-intent", "invoice")]
-    [InlineData("payment_intent.canceled", "payment-intent", "invoice")]
-    [InlineData("payment_intent.created", "payment-intent", "invoice")]
-    [InlineData("payment_intent.partially_funded", "payment-intent", "invoice")]
-    [InlineData("payment_intent.payment_failed", "payment-intent", "invoice")]
-    [InlineData("payment_intent.processing", "payment-intent", "invoice")]
-    [InlineData("payment_intent.requires_action", "payment-intent", "invoice")]
-    [InlineData("payment_intent.succeeded", "payment-intent", "invoice")]
-    [InlineData("refund.created", "refund", "invoice")]
-    [InlineData("refund.updated", "refund", "invoice")]
-    [InlineData("refund.failed", "refund", "invoice")]
-    [InlineData("charge.refund.updated", "refund", "invoice")]
+    [InlineData("refund.created", "refund", "dispute")]
+    [InlineData("refund.updated", "refund", "dispute")]
+    [InlineData("refund.failed", "refund", "dispute")]
+    [InlineData("charge.refund.updated", "refund", "dispute")]
     [InlineData("charge.dispute.created", "dispute", "refund")]
     [InlineData("charge.dispute.updated", "dispute", "refund")]
     [InlineData("charge.dispute.closed", "dispute", "refund")]
     [InlineData("charge.dispute.funds_withdrawn", "dispute", "refund")]
     [InlineData("charge.dispute.funds_reinstated", "dispute", "refund")]
-    [InlineData("checkout.session.completed", "checkout", "subscription")]
+    [InlineData("checkout.session.completed", "checkout", "refund")]
+    [InlineData("checkout.session.async_payment_succeeded", "checkout", "refund")]
+    [InlineData("checkout.session.async_payment_failed", "checkout", "refund")]
     public async Task RecoveryScript_RequiresMatchingFailedEvent(string eventType, string projection, string wrongProjection)
     {
         var reference = $"evt_{Guid.NewGuid():N}";
@@ -82,6 +65,20 @@ public sealed class WebhookRecoveryDocumentationTests
         await context.SaveChangesAsync();
     }
 
+    /// <summary>Rejects retired projection names instead of silently requeuing their events.</summary>
+    /// <param name="projection">The unsupported projection name.</param>
+    [Theory]
+    [InlineData("subscription")]
+    [InlineData("invoice")]
+    [InlineData("payment-intent")]
+    public async Task RecoveryScript_RejectsUnsupportedProjection(string projection)
+    {
+        await using var context = fixture.CreateContext();
+        var script = await ReadRecoveryScriptAsync();
+        var exception = await Assert.ThrowsAsync<SqlException>(() => ExecuteAsync(context, script, "evt_unused", projection));
+        Assert.Equal(50000, exception.Number);
+    }
+
     private static async Task<string> ReadRecoveryScriptAsync()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "TestData", "contributing.md");
@@ -93,9 +90,9 @@ public sealed class WebhookRecoveryDocumentationTests
         Assert.True(end > start, "The documented recovery script has no closing fence.");
         var script = documentation[start..end];
         Assert.Contains("N'evt_REPLACE_WITH_TEST_EVENT_ID'", script, StringComparison.Ordinal);
-        Assert.Contains("DECLARE @projection varchar(16) = 'subscription';", script, StringComparison.Ordinal);
+        Assert.Contains("DECLARE @projection varchar(16) = 'refund';", script, StringComparison.Ordinal);
         return script.Replace("N'evt_REPLACE_WITH_TEST_EVENT_ID'", "@testEventId", StringComparison.Ordinal)
-            .Replace("DECLARE @projection varchar(16) = 'subscription';", "DECLARE @projection varchar(16) = @testProjection;", StringComparison.Ordinal);
+            .Replace("DECLARE @projection varchar(16) = 'refund';", "DECLARE @projection varchar(16) = @testProjection;", StringComparison.Ordinal);
     }
 
     private static Task<int> ExecuteAsync(BillingDbContext context, string script, string reference, string projection) =>

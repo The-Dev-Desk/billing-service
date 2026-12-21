@@ -32,9 +32,9 @@ public sealed class SubscriptionChangeJournalRequestTests
         Assert.Contains(new CheckoutLine("price_analytics", 2), restored.DesiredLines);
     }
 
-    /// <summary>Restores complete legacy envelopes without upgrading their embedded provider request.</summary>
+    /// <summary>Rejects a version-one provider request embedded in a journal envelope.</summary>
     [Fact]
-    public void Request_RestoresLegacyProviderParameters()
+    public void Request_RejectsVersionOneProviderParameters()
     {
         var (provider, page, purchases, catalog) = Example();
         var providerData = JsonSerializer.Serialize(new
@@ -48,14 +48,10 @@ public sealed class SubscriptionChangeJournalRequestTests
             prorationBehavior = "always_invoice",
             items = provider.Items
         });
-        var legacy = StripeSubscriptionChangeSubmission.Restore(providerData);
-        var request = SubscriptionChangeJournalRequest.Create("cs_test_1", legacy, page, purchases, catalog);
-        var restored = SubscriptionChangeJournalRequest.Restore(Entry(legacy, request.CanonicalData));
-        Assert.Equal(request.CanonicalData, restored.CanonicalData);
-        Assert.Equal(providerData, restored.Provider.CanonicalData);
-        Assert.Equal(1, restored.Provider.Version);
-        Assert.Null(restored.Provider.OperationMarker);
-        Assert.Equal(purchases.Length, restored.Purchases.Count);
+        var request = SubscriptionChangeJournalRequest.Create("cs_test_1", provider, page, purchases, catalog);
+        var legacyEnvelope = request.CanonicalData.Replace(provider.CanonicalData, providerData, StringComparison.Ordinal);
+        Assert.NotEqual(request.CanonicalData, legacyEnvelope);
+        Assert.Throws<InvalidDataException>(() => SubscriptionChangeJournalRequest.Restore(Entry(provider, legacyEnvelope)));
     }
 
     /// <summary>Rejects provider changes that do not exactly match the desired totals and prior items.</summary>

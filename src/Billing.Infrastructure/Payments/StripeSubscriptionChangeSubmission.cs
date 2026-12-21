@@ -15,7 +15,7 @@ internal sealed class StripeSubscriptionChangeSubmission
     internal const string PaymentBehavior = "pending_if_incomplete";
     /// <summary>The provider proration behavior bound to each submission.</summary>
     internal const string ProrationBehavior = "always_invoice";
-    /// <summary>The Stripe metadata key used to correlate newer submissions.</summary>
+    /// <summary>The Stripe metadata key used to correlate submissions.</summary>
     internal const string OperationMarkerKey = "billing_change_operation";
 
     /// <summary>Creates a deterministic submission from server-resolved changes.</summary>
@@ -26,16 +26,8 @@ internal sealed class StripeSubscriptionChangeSubmission
     /// <param name="items">The complete provider item modifications.</param>
     internal StripeSubscriptionChangeSubmission(Guid accountId, Guid operationId, string customerReference, string subscriptionReference,
         IEnumerable<SubscriptionChangeItem> items)
-        : this(accountId, operationId, customerReference, subscriptionReference, items, 2)
-    {
-    }
-
-    private StripeSubscriptionChangeSubmission(Guid accountId, Guid operationId, string customerReference, string subscriptionReference,
-        IEnumerable<SubscriptionChangeItem> items, int version)
     {
         ValidateIdentifiers(accountId, operationId);
-        if (version is not (1 or 2))
-            throw new ArgumentOutOfRangeException(nameof(version));
         if (customerReference is null || !ProviderCursor.IsValid(customerReference, "cus_") ||
             subscriptionReference is null || !SubscriptionQueryService.IsValidCursor(subscriptionReference))
             throw new ArgumentException("Valid customer and subscription identifiers are required.");
@@ -55,20 +47,9 @@ internal sealed class StripeSubscriptionChangeSubmission
         OperationId = operationId;
         CustomerReference = customerReference;
         SubscriptionReference = subscriptionReference;
-        Version = version;
         Items = SubscriptionChangeItemPlanner.Order(changes);
-        OperationMarker = version == 2 ? $"{accountId:N}:{operationId:N}" : null;
-        CanonicalData = version == 1 ? JsonSerializer.Serialize(new
-        {
-            version = 1,
-            accountId,
-            operationId,
-            customerReference,
-            subscriptionReference,
-            paymentBehavior = PaymentBehavior,
-            prorationBehavior = ProrationBehavior,
-            items = Items
-        }) : JsonSerializer.Serialize(new
+        OperationMarker = $"{accountId:N}:{operationId:N}";
+        CanonicalData = JsonSerializer.Serialize(new
         {
             version = 2,
             accountId,
@@ -91,9 +72,9 @@ internal sealed class StripeSubscriptionChangeSubmission
     /// <summary>Gets the recorded provider subscription.</summary>
     internal string SubscriptionReference { get; }
     /// <summary>Gets the canonical provider request version.</summary>
-    internal int Version { get; }
-    /// <summary>Gets the non-secret provider correlation marker, or null for a version-one replay.</summary>
-    internal string? OperationMarker { get; }
+    internal int Version => 2;
+    /// <summary>Gets the non-secret provider correlation marker.</summary>
+    internal string OperationMarker { get; }
     /// <summary>Gets an immutable snapshot of the ordered provider modifications.</summary>
     internal IReadOnlyList<SubscriptionChangeItem> Items { get; }
     /// <summary>Gets the exact versioned provider parameters to include in a future durable journal request.</summary>
@@ -112,7 +93,7 @@ internal sealed class StripeSubscriptionChangeSubmission
             using var document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 8 });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) ||
-                version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number is not (1 or 2) ||
+                version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 2 ||
                 !root.TryGetProperty("accountId", out var account) || account.ValueKind != JsonValueKind.String || !account.TryGetGuid(out var accountId) ||
                 !root.TryGetProperty("operationId", out var operation) || operation.ValueKind != JsonValueKind.String || !operation.TryGetGuid(out var operationId) ||
                 !root.TryGetProperty("items", out var itemArray) || itemArray.ValueKind != JsonValueKind.Array || itemArray.GetArrayLength() is 0 or > 20)
@@ -133,7 +114,7 @@ internal sealed class StripeSubscriptionChangeSubmission
             }
             var customer = RequiredString(root, "customerReference");
             var subscription = RequiredString(root, "subscriptionReference");
-            var result = new StripeSubscriptionChangeSubmission(accountId, operationId, customer, subscription, items, number);
+            var result = new StripeSubscriptionChangeSubmission(accountId, operationId, customer, subscription, items);
             if (!string.Equals(data, result.CanonicalData, StringComparison.Ordinal))
                 throw new InvalidDataException("The persisted subscription change request is not canonical.");
             return result;
@@ -192,6 +173,7 @@ internal sealed class StripeSubscriptionChangeSubmitter
         {
             PaymentBehavior = StripeSubscriptionChangeSubmission.PaymentBehavior,
             ProrationBehavior = StripeSubscriptionChangeSubmission.ProrationBehavior,
+            Metadata = new Dictionary<string, string> { [StripeSubscriptionChangeSubmission.OperationMarkerKey] = request.OperationMarker },
             Items = request.Items.Select(item => new SubscriptionItemOptions
             {
                 Id = item.ItemReference,
@@ -200,8 +182,6 @@ internal sealed class StripeSubscriptionChangeSubmitter
                 Deleted = item.Deleted ? true : null
             }).ToList()
         };
-        if (request.OperationMarker is not null)
-            options.Metadata = new Dictionary<string, string> { [StripeSubscriptionChangeSubmission.OperationMarkerKey] = request.OperationMarker };
         var subscription = await new SubscriptionService(client).UpdateAsync(request.SubscriptionReference, options,
             Request("subscription-change", request.AccountId, request.OperationId), timeout.Token);
         if (!string.Equals(subscription.Id, request.SubscriptionReference, StringComparison.Ordinal) ||
@@ -223,9 +203,9 @@ internal sealed class StripeSubscriptionChangeSubmitter
         return new SubscriptionChangeAcknowledgement(pending, expiresAt, reported, reference, ReadPendingMarker(raw, pending, request.OperationMarker));
     }
 
-    private static bool? ReadPendingMarker(JsonElement raw, bool? pending, string? expected)
+    private static bool? ReadPendingMarker(JsonElement raw, bool? pending, string expected)
     {
-        if (pending != true || expected is null)
+        if (pending != true)
             return null;
         var update = raw.GetProperty("pending_update");
         if (!update.TryGetProperty("metadata", out var metadata) || metadata.ValueKind == JsonValueKind.Null)

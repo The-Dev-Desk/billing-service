@@ -127,30 +127,30 @@ public sealed class StripeWebhookEndpointTests
     }
 
     /// <summary>Retries transient database failures without terminating the host.</summary>
-    /// <param name="failInvoice">Whether the invoice processor fails instead of the subscription processor.</param>
+    /// <param name="failDispute">Whether the dispute processor fails instead of the refund processor.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Reconciler_RetriesTransientDatabaseFailure(bool failInvoice)
+    public async Task Reconciler_RetriesTransientDatabaseFailure(bool failDispute)
     {
-        var subscriptions = new TestSubscriptionProcessor(!failInvoice);
-        var invoices = new TestInvoiceProcessor(failInvoice);
+        var refunds = new TestRefundProcessor(!failDispute);
+        var disputes = new TestDisputeProcessor(failDispute);
         await using var factory = CreateFactory("Development").WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(ProcessingSettings()));
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<ISubscriptionEventProcessor>();
-                services.RemoveAll<IInvoiceEventProcessor>();
-                services.AddSingleton<ISubscriptionEventProcessor>(subscriptions);
-                services.AddSingleton<IInvoiceEventProcessor>(invoices);
+                services.RemoveAll<IRefundEventProcessor>();
+                services.RemoveAll<IDisputeEventProcessor>();
+                services.AddSingleton<IRefundEventProcessor>(refunds);
+                services.AddSingleton<IDisputeEventProcessor>(disputes);
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 
-        await subscriptions.Success.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        await invoices.Success.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        Assert.True((failInvoice ? invoices.Calls : subscriptions.Calls) >= 2);
+        await refunds.Success.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await disputes.Success.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True((failDispute ? disputes.Calls : refunds.Calls) >= 2);
         using var health = await client.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
     }
@@ -159,14 +159,14 @@ public sealed class StripeWebhookEndpointTests
     [Fact]
     public async Task Reconciler_DoesNotSwallowNonTransientDatabaseFailure()
     {
-        var processor = new NonTransientSubscriptionProcessor();
+        var processor = new NonTransientRefundProcessor();
         await using var factory = CreateFactory("Development").WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(ProcessingSettings()));
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<ISubscriptionEventProcessor>();
-                services.AddSingleton<ISubscriptionEventProcessor>(processor);
+                services.RemoveAll<IRefundEventProcessor>();
+                services.AddSingleton<IRefundEventProcessor>(processor);
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
@@ -178,13 +178,19 @@ public sealed class StripeWebhookEndpointTests
         Assert.Equal(1, processor.Calls);
     }
 
-    /// <summary>Processes a verified subscription event into a snapshot without contacting Stripe.</summary>
-    [Fact]
-    public async Task Receiver_ReconcilesSubscriptionEventInBackground()
+    /// <summary>Retains signed events without projections in the durable inbox while the worker processes supported events.</summary>
+    /// <param name="eventType">The Stripe event type.</param>
+    /// <param name="objectType">The Stripe object type.</param>
+    /// <param name="referencePrefix">The Stripe object reference prefix.</param>
+    [Theory]
+    [InlineData("customer.subscription.updated", "subscription", "sub_")]
+    [InlineData("invoice.paid", "invoice", "in_")]
+    [InlineData("payment_intent.succeeded", "payment_intent", "pi_")]
+    public async Task Receiver_RetainsUnprocessedEventsInBackground(string eventType, string objectType, string referencePrefix)
     {
         var accountId = Guid.NewGuid();
         var customer = $"cus_{Guid.NewGuid():N}";
-        var subscription = $"sub_{Guid.NewGuid():N}";
+        var refund = $"re_{Guid.NewGuid():N}";
         await using (var context = fixture.CreateContext())
         {
             context.BillingAccounts.Add(new BillingAccountRecord { Id = accountId, AuthorityOrganizationId = Guid.NewGuid() });
@@ -193,153 +199,60 @@ public sealed class StripeWebhookEndpointTests
         var journal = new ExternalOperationJournal(fixture.CreateContextFactory(), TimeProvider.System);
         var claim = await journal.ClaimAsync(accountId, ExternalOperationKind.Customer, accountId, "customer-v1", CancellationToken.None);
         Assert.True(await journal.CompleteAsync(accountId, ExternalOperationKind.Customer, accountId, claim.LeaseId!.Value, customer, null, CancellationToken.None));
-        var source = new TestSubscriptionSource(subscription, customer);
-        await using var factory = CreateFactory("Development").WithWebHostBuilder(builder =>
+        var source = new TestRefundSource(refund, customer);
+        var eventId = $"evt_{Guid.NewGuid():N}";
+        var refundEventId = $"evt_{Guid.NewGuid():N}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            id = eventId, @object = "event", api_version = StripeConfiguration.ApiVersion, created = 1700000000,
+            livemode = false, type = eventType,
+            data = new { @object = new { id = $"{referencePrefix}{Guid.NewGuid():N}", @object = objectType } }
+        });
+        var refundPayload = JsonSerializer.Serialize(new
+        {
+            id = refundEventId, @object = "event", api_version = StripeConfiguration.ApiVersion, created = 1700000000,
+            livemode = false, type = "refund.created",
+            data = new { @object = new { id = refund, @object = "refund" } }
+        });
+        await using (var factory = CreateFactory("Development").WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(ProcessingSettings()));
             builder.ConfigureTestServices(services =>
             {
-                services.RemoveAll<ISubscriptionStateSource>();
-                services.AddSingleton<ISubscriptionStateSource>(source);
+                services.RemoveAll<IRefundStateSource>();
+                services.AddSingleton<IRefundStateSource>(source);
             });
-        });
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-        var eventId = $"evt_{Guid.NewGuid():N}";
-        var payload = JsonSerializer.Serialize(new
+        }))
         {
-            id = eventId, @object = "event", api_version = StripeConfiguration.ApiVersion, created = 1700000000,
-            livemode = false, type = "customer.subscription.updated",
-            data = new { @object = new { id = subscription, @object = "subscription" } }
-        });
-
-        using var response = await SendAsync(client, payload, Sign(payload));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
-        SubscriptionSnapshotRecord? snapshot = null;
-        while (DateTimeOffset.UtcNow < deadline && snapshot is null)
-        {
-            await using var context = fixture.CreateContext();
-            snapshot = await context.Set<SubscriptionSnapshotRecord>().AsNoTracking().SingleOrDefaultAsync(item => item.Reference == subscription);
-            if (snapshot is null)
-                await Task.Delay(100);
-        }
-        Assert.NotNull(snapshot);
-        Assert.Equal(accountId, snapshot.BillingAccountId);
-        Assert.Equal("active", snapshot.Status);
-        Assert.Equal(eventId, snapshot.LastEventReference);
-        await using var verify = fixture.CreateContext();
-        Assert.Equal("processed", (await verify.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == eventId)).ProcessingState);
-    }
-
-    /// <summary>Processes a verified invoice event into a snapshot without contacting Stripe.</summary>
-    [Fact]
-    public async Task Receiver_ReconcilesInvoiceEventInBackground()
-    {
-        var accountId = Guid.NewGuid();
-        var customer = $"cus_{Guid.NewGuid():N}";
-        var invoice = $"in_{Guid.NewGuid():N}";
-        await using (var context = fixture.CreateContext())
-        {
-            context.BillingAccounts.Add(new BillingAccountRecord { Id = accountId, AuthorityOrganizationId = Guid.NewGuid() });
-            await context.SaveChangesAsync();
-        }
-        var journal = new ExternalOperationJournal(fixture.CreateContextFactory(), TimeProvider.System);
-        var claim = await journal.ClaimAsync(accountId, ExternalOperationKind.Customer, accountId, "customer-v1", CancellationToken.None);
-        Assert.True(await journal.CompleteAsync(accountId, ExternalOperationKind.Customer, accountId, claim.LeaseId!.Value, customer, null, CancellationToken.None));
-        var source = new TestInvoiceSource(invoice, customer);
-        await using var factory = CreateFactory("Development").WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(ProcessingSettings()));
-            builder.ConfigureTestServices(services =>
+            using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+            using var response = await SendAsync(client, payload, Sign(payload));
+            using var duplicate = await SendAsync(client, payload, Sign(payload));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+            using var refundResponse = await SendAsync(client, refundPayload, Sign(refundPayload));
+            Assert.Equal(HttpStatusCode.OK, refundResponse.StatusCode);
+            await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+            var processed = false;
+            while (DateTimeOffset.UtcNow < deadline && !processed)
             {
-                services.RemoveAll<IInvoiceStateSource>();
-                services.AddSingleton<IInvoiceStateSource>(source);
-            });
-        });
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-        var eventId = $"evt_{Guid.NewGuid():N}";
-        var payload = JsonSerializer.Serialize(new
-        {
-            id = eventId, @object = "event", api_version = StripeConfiguration.ApiVersion, created = 1700000000,
-            livemode = false, type = "invoice.paid",
-            data = new { @object = new { id = invoice, @object = "invoice" } }
-        });
-
-        using var response = await SendAsync(client, payload, Sign(payload));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
-        InvoiceSnapshotRecord? snapshot = null;
-        while (DateTimeOffset.UtcNow < deadline && snapshot is null)
-        {
-            await using var context = fixture.CreateContext();
-            snapshot = await context.Set<InvoiceSnapshotRecord>().AsNoTracking().SingleOrDefaultAsync(item => item.Reference == invoice);
-            if (snapshot is null)
-                await Task.Delay(100);
+                await using var context = fixture.CreateContext();
+                processed = await context.Set<StripeWebhookRecord>().AsNoTracking()
+                    .AnyAsync(item => item.Reference == refundEventId && item.ProcessingState == "processed");
+                if (!processed)
+                    await Task.Delay(100);
+            }
+            Assert.True(processed);
         }
-        Assert.NotNull(snapshot);
-        Assert.Equal(accountId, snapshot.BillingAccountId);
-        Assert.Equal("paid", snapshot.Status);
-        Assert.Equal(1500, snapshot.AmountPaid);
-        Assert.Equal(eventId, snapshot.LastEventReference);
         await using var verify = fixture.CreateContext();
-        Assert.Equal("processed", (await verify.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == eventId)).ProcessingState);
-    }
-
-    /// <summary>Processes a verified payment intent event into a snapshot without contacting Stripe.</summary>
-    [Fact]
-    public async Task Receiver_ReconcilesPaymentIntentEventInBackground()
-    {
-        var accountId = Guid.NewGuid();
-        var customer = $"cus_{Guid.NewGuid():N}";
-        var intent = $"pi_{Guid.NewGuid():N}";
-        await using (var context = fixture.CreateContext())
-        {
-            context.BillingAccounts.Add(new BillingAccountRecord { Id = accountId, AuthorityOrganizationId = Guid.NewGuid() });
-            await context.SaveChangesAsync();
-        }
-        var journal = new ExternalOperationJournal(fixture.CreateContextFactory(), TimeProvider.System);
-        var claim = await journal.ClaimAsync(accountId, ExternalOperationKind.Customer, accountId, "customer-v1", CancellationToken.None);
-        Assert.True(await journal.CompleteAsync(accountId, ExternalOperationKind.Customer, accountId, claim.LeaseId!.Value, customer, null, CancellationToken.None));
-        var source = new TestPaymentIntentSource(intent, customer);
-        await using var factory = CreateFactory("Development").WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(ProcessingSettings()));
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<IPaymentIntentStateSource>();
-                services.AddSingleton<IPaymentIntentStateSource>(source);
-            });
-        });
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
-        var eventId = $"evt_{Guid.NewGuid():N}";
-        var payload = JsonSerializer.Serialize(new
-        {
-            id = eventId, @object = "event", api_version = StripeConfiguration.ApiVersion, created = 1700000000,
-            livemode = false, type = "payment_intent.succeeded",
-            data = new { @object = new { id = intent, @object = "payment_intent" } }
-        });
-
-        using var response = await SendAsync(client, payload, Sign(payload));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
-        PaymentIntentSnapshotRecord? snapshot = null;
-        while (DateTimeOffset.UtcNow < deadline && snapshot is null)
-        {
-            await using var context = fixture.CreateContext();
-            snapshot = await context.Set<PaymentIntentSnapshotRecord>().AsNoTracking().SingleOrDefaultAsync(item => item.Reference == intent);
-            if (snapshot is null)
-                await Task.Delay(100);
-        }
-        Assert.NotNull(snapshot);
-        Assert.Equal(accountId, snapshot.BillingAccountId);
-        Assert.Equal("succeeded", snapshot.Status);
-        Assert.Equal(1500, snapshot.AmountReceived);
-        Assert.Equal(eventId, snapshot.LastEventReference);
-        await using var verify = fixture.CreateContext();
-        Assert.Equal("processed", (await verify.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == eventId)).ProcessingState);
+        var stored = await verify.Set<StripeWebhookRecord>().AsNoTracking().SingleAsync(item => item.Reference == eventId);
+        Assert.Equal(payload, stored.Payload);
+        Assert.Equal(eventType, stored.EventType);
+        Assert.Null(stored.ProcessingState);
+        Assert.Null(stored.ProcessedAt);
+        Assert.Equal(0, stored.AttemptCount);
+        Assert.Null(stored.NextAttemptAt);
+        Assert.Null(stored.LastFailureCategory);
     }
 
     /// <summary>Processes a verified refund event into a snapshot without contacting Stripe.</summary>
@@ -530,32 +443,6 @@ public sealed class StripeWebhookEndpointTests
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
 
-    private sealed class TestPaymentIntentSource(string intent, string customer) : IPaymentIntentStateSource
-    {
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task<ProviderPaymentIntentState> GetAsync(string reference, CancellationToken cancellationToken)
-        {
-            Assert.Equal(intent, reference);
-            Started.TrySetResult();
-            return Task.FromResult(new ProviderPaymentIntentState(customer, new PaymentIntentView(intent, "succeeded", "usd", 1500, 1500,
-                DateTimeOffset.FromUnixTimeSeconds(1700000000))));
-        }
-    }
-
-    private sealed class TestInvoiceSource(string invoice, string customer) : IInvoiceStateSource
-    {
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task<ProviderInvoiceState> GetAsync(string reference, CancellationToken cancellationToken)
-        {
-            Assert.Equal(invoice, reference);
-            Started.TrySetResult();
-            return Task.FromResult(new ProviderInvoiceState(customer, new InvoiceView(invoice, null, "paid", "usd", 1500, 1500,
-                DateTimeOffset.FromUnixTimeSeconds(1700000000), null)));
-        }
-    }
-
     private sealed class TestCheckoutCompletionSource(string session, string customer, string subscription) : ICheckoutStatusSource
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -617,18 +504,6 @@ public sealed class StripeWebhookEndpointTests
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
 
-    private sealed class TestSubscriptionSource(string subscription, string customer) : ISubscriptionStateSource
-    {
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task<ProviderSubscriptionState> GetAsync(string reference, CancellationToken cancellationToken)
-        {
-            Assert.Equal(subscription, reference);
-            Started.TrySetResult();
-            return Task.FromResult(new ProviderSubscriptionState(subscription, customer, "active", false, null, null, null));
-        }
-    }
-
     private WebApplicationFactory<Program> CreateFactory(string environment) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -675,7 +550,7 @@ public sealed class StripeWebhookEndpointTests
             throw new InvalidOperationException("Test storage failure.");
     }
 
-    private sealed class TestSubscriptionProcessor(bool failOnce) : ISubscriptionEventProcessor
+    private sealed class TestRefundProcessor(bool failOnce) : IRefundEventProcessor
     {
         private readonly TestProcessorState state = new(failOnce);
         public int Calls => state.Calls;
@@ -683,7 +558,7 @@ public sealed class StripeWebhookEndpointTests
         public Task<WebhookEventProcessResult> ProcessNextAsync(CancellationToken cancellationToken) => state.ProcessAsync();
     }
 
-    private sealed class TestInvoiceProcessor(bool failOnce) : IInvoiceEventProcessor
+    private sealed class TestDisputeProcessor(bool failOnce) : IDisputeEventProcessor
     {
         private readonly TestProcessorState state = new(failOnce);
         public int Calls => state.Calls;
@@ -710,7 +585,7 @@ public sealed class StripeWebhookEndpointTests
         public override bool IsTransient => true;
     }
 
-    private sealed class NonTransientSubscriptionProcessor : ISubscriptionEventProcessor
+    private sealed class NonTransientRefundProcessor : IRefundEventProcessor
     {
         public int Calls { get; private set; }
         public TaskCompletionSource Proceed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

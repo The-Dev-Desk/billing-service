@@ -40,8 +40,8 @@ the change or reserve the estimate. Stripe's hosted update flow does not support
 multi-product subscriptions, so it cannot implement the required module changes.
 The schema includes a fenced change-submission journal, but it has no mutation
 or reconciliation workflow and must not be used to submit changes. An
-unregistered submission primitive binds an operation marker into newer canonical
-Stripe requests; it preserves older requests on replay. The marker is mutable and
+unregistered submission primitive binds an operation marker into canonical
+Stripe requests. The marker is mutable and
 is not proof of application, causation, payment, or entitlement. A separately
 enabled, authorized read-only change-status endpoint can report journaled attempts;
 its stored response observations are not proof of application or payment, and no
@@ -57,13 +57,13 @@ partial allocations and payments other than payment intents. Payment intents,
 invoice payments, and refund snapshots are not a complete payment, refund, or
 dispute ledger. A development-only endpoint checks
 signed Stripe webhooks and durably deduplicates them into a SQL inbox. An
-optional worker processes Checkout completion and asynchronous payment events, subscription events and selected invoice, payment-intent, refund, and dispute events by
-fetching current test-mode Stripe state and recording snapshots. Other event
-types remain unprocessed; snapshots do not establish entitlements or a complete
+optional worker processes Checkout completion and asynchronous payment events and selected refund and dispute events by
+fetching current test-mode Stripe state and recording associations or snapshots. Subscription, invoice, and payment-intent events
+and other unsupported event types remain unprocessed in the inbox; snapshots do not establish entitlements or a complete
 payment ledger. The Checkout association includes a potentially stale session
 payment-status observation, not an entitlement or proof of ongoing payment.
-The EF Core migrations create the payer/organization mappings, inbox,
-subscription, invoice, payment-intent, refund, and dispute snapshots, Checkout completion associations, and external-operation journal in a separate SQL database. These pieces alone do not
+The initial EF Core migration creates the payer/organization mappings, inbox,
+refund and dispute snapshots, Checkout completion associations, and external-operation journal in a separate SQL database. These pieces alone do not
 provide billing or paid entitlements.
 
 For development, a payer has an authority organization. Its owner may link a

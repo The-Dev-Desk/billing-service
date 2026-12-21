@@ -34,7 +34,7 @@ public sealed class CheckoutCompletionReader : ICheckoutCompletionReader, ICheck
             return null;
         if (!SubscriptionQueryService.IsValidCursor(record.SubscriptionReference) || string.IsNullOrEmpty(record.SubscriptionReference))
             throw new InvalidDataException("The recorded Checkout subscription reference is invalid.");
-        if (record.PaymentStatus is not (null or "paid" or "unpaid" or "no_payment_required"))
+        if (record.PaymentStatus is not ("paid" or "unpaid" or "no_payment_required"))
             throw new InvalidDataException("The recorded Checkout payment status is invalid.");
         var (proposal, lines) = CheckoutProposalReader.ParseWithLines(accountId, record.OperationId, record.RequestData, true);
         return new CheckoutComparisonBasis(new CheckoutCompletion(record.SessionReference, record.SubscriptionReference, proposal, record.RefreshedAt,

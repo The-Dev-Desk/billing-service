@@ -2,10 +2,7 @@ using Billing.Application.Payments;
 using Billing.Domain.Subscriptions;
 using Billing.Infrastructure.Payments;
 using Billing.Infrastructure.Persistence;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
 
 namespace Billing.IntegrationTests.Persistence;
@@ -245,45 +242,6 @@ public sealed class SubscriptionChangeJournalTests
         Assert.Equal(organization, Assert.Single(restored.Purchases).OrganizationId);
     }
 
-    /// <summary>Upgrades existing submitted rows without inventing a pending-marker observation.</summary>
-    [Fact]
-    public async Task PendingMarkerMigration_PreservesExistingSubmittedObservation()
-    {
-        var connection = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = $"BillingMigration_{Guid.NewGuid():N}" };
-        var options = new DbContextOptionsBuilder<BillingDbContext>().UseSqlServer(connection.ConnectionString).Options;
-        await using var context = new BillingDbContext(options);
-        try
-        {
-            await context.Database.GetService<IMigrator>().MigrateAsync("20261220222713_AddSubscriptionChangeAcknowledgement");
-            var account = Guid.NewGuid();
-            var organization = Guid.NewGuid();
-            var operation = Guid.NewGuid();
-            var now = DateTimeOffset.UtcNow;
-            var expires = now.AddHours(1);
-            await context.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO [BillingAccounts] ([Id], [AuthorityOrganizationId]) VALUES ({account}, {organization})");
-            await context.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO [SubscriptionChangeOperations]
-                    ([BillingAccountId], [OperationId], [SubscriptionReference], [RequestData], [CreatedAt], [SubmittedAt],
-                     [ObservedHasPendingUpdate], [ObservedPendingUpdateExpiresAt], [ObservedLatestInvoiceReported], [ObservedLatestInvoiceReference])
-                VALUES ({account}, {operation}, {"sub_previous"}, {"legacy-request"}, {now}, {now}, {true}, {expires}, {true}, {"in_previous"})
-                """);
-            await context.Database.MigrateAsync();
-            var saved = await context.Set<SubscriptionChangeOperationRecord>().AsNoTracking().SingleAsync();
-            Assert.Equal(account, saved.BillingAccountId);
-            Assert.Equal(operation, saved.OperationId);
-            Assert.Equal("legacy-request", saved.RequestData);
-            Assert.True(saved.ObservedHasPendingUpdate);
-            Assert.Equal(expires, saved.ObservedPendingUpdateExpiresAt);
-            Assert.True(saved.ObservedLatestInvoiceReported);
-            Assert.Equal("in_previous", saved.ObservedLatestInvoiceReference);
-            Assert.Null(saved.ObservedPendingMarkerMatches);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
-    }
-
     /// <summary>Rejects missing payer associations and fails on inconsistent customer records.</summary>
     [Fact]
     public async Task Claim_RequiresRecordedMatchingCustomerAssociation()
@@ -328,7 +286,8 @@ public sealed class SubscriptionChangeJournalTests
             context.Set<CheckoutCompletionRecord>().Add(new CheckoutCompletionRecord
             {
                 SessionReference = $"cs_test_{Guid.NewGuid():N}", BillingAccountId = account, CustomerReference = customer,
-                SubscriptionReference = subscription, OperationId = Guid.NewGuid(), RequestData = "{}", RefreshedAt = clock.Now, LastEventReference = eventId
+                 SubscriptionReference = subscription, OperationId = Guid.NewGuid(), RequestData = "{}", RefreshedAt = clock.Now, LastEventReference = eventId,
+                 PaymentStatus = "unpaid"
             });
             await context.SaveChangesAsync();
         }

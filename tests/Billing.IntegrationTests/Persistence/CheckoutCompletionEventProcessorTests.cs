@@ -1,10 +1,7 @@
 using System.Text.Json;
 using Billing.Application.Payments;
 using Billing.Infrastructure.Persistence;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
 
 namespace Billing.IntegrationTests.Persistence;
@@ -130,7 +127,7 @@ public sealed class CheckoutCompletionEventProcessorTests
         Assert.Null(await reader.FindAsync(Guid.NewGuid(), customer, session, CancellationToken.None));
         Assert.Null(await reader.FindAsync(accountId, "cus_other", session, CancellationToken.None));
         Assert.Null(await reader.FindAsync(accountId, customer, session.ToUpperInvariant().Replace("CS_TEST_", "cs_test_", StringComparison.Ordinal), CancellationToken.None));
-        foreach (var valid in new string?[] { null, "paid", "unpaid", "no_payment_required" })
+        foreach (var valid in new[] { "paid", "unpaid", "no_payment_required" })
         {
             await using var context = fixture.CreateContext();
             var record = await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.SessionReference == session);
@@ -138,11 +135,11 @@ public sealed class CheckoutCompletionEventProcessorTests
             await context.SaveChangesAsync();
             Assert.Equal(valid, (await context.Set<CheckoutCompletionRecord>().AsNoTracking().SingleAsync(item => item.SessionReference == session)).PaymentStatus);
         }
-        foreach (var invalid in new[] { "PAID", "paid ", "unknown" })
+        foreach (var invalid in new string?[] { null, "PAID", "paid ", "unknown" })
         {
             await using var context = fixture.CreateContext();
             var record = await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.SessionReference == session);
-            record.PaymentStatus = invalid;
+            record.PaymentStatus = invalid!;
             await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
         }
         source.PaymentStatus = "paid";
@@ -159,43 +156,6 @@ public sealed class CheckoutCompletionEventProcessorTests
         }
         source.ThrowUnexpected = false;
         Assert.Equal(WebhookEventProcessResult.Refreshed, await processor.ProcessNextAsync(CancellationToken.None));
-    }
-
-    /// <summary>Upgrades an existing completion without inventing a payment status.</summary>
-    [Fact]
-    public async Task PaymentStatusMigration_PreservesExistingCompletionAsUnknown()
-    {
-        var connection = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = $"BillingMigration_{Guid.NewGuid():N}" };
-        var options = new DbContextOptionsBuilder<BillingDbContext>().UseSqlServer(connection.ConnectionString).Options;
-        await using var context = new BillingDbContext(options);
-        try
-        {
-            await context.Database.GetService<IMigrator>().MigrateAsync("20261220231102_AddSubscriptionChangePendingMarker");
-            var account = Guid.NewGuid();
-            var operation = Guid.NewGuid();
-            var now = DateTimeOffset.UtcNow;
-            context.BillingAccounts.Add(new BillingAccountRecord { Id = account, AuthorityOrganizationId = Guid.NewGuid() });
-            context.Set<StripeWebhookRecord>().Add(new StripeWebhookRecord
-            {
-                Reference = "evt_previous", EventType = "checkout.session.completed", OccurredAt = now, ReceivedAt = now, Payload = "{}"
-            });
-            await context.SaveChangesAsync();
-            await context.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO [CheckoutCompletions]
-                    ([SessionReference], [BillingAccountId], [CustomerReference], [SubscriptionReference], [OperationId], [RequestData], [RefreshedAt], [LastEventReference])
-                VALUES ({"cs_test_previous"}, {account}, {"cus_previous"}, {"sub_previous"}, {operation}, {"legacy-request"}, {now}, {"evt_previous"})
-                """);
-            await context.Database.MigrateAsync();
-            var saved = await context.Set<CheckoutCompletionRecord>().AsNoTracking().SingleAsync();
-            Assert.Equal(account, saved.BillingAccountId);
-            Assert.Equal(operation, saved.OperationId);
-            Assert.Equal("legacy-request", saved.RequestData);
-            Assert.Null(saved.PaymentStatus);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
     }
 
     /// <summary>Rejects malformed event envelopes without consulting Stripe.</summary>

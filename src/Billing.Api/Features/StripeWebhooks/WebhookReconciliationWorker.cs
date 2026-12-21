@@ -32,28 +32,16 @@ internal sealed class WebhookReconciliationWorker : BackgroundService
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                var subscriptions = scope.ServiceProvider.GetRequiredService<ISubscriptionEventProcessor>();
-                var invoices = scope.ServiceProvider.GetRequiredService<IInvoiceEventProcessor>();
-                var paymentIntents = scope.ServiceProvider.GetRequiredService<IPaymentIntentEventProcessor>();
                 var refunds = scope.ServiceProvider.GetRequiredService<IRefundEventProcessor>();
                 var disputes = scope.ServiceProvider.GetRequiredService<IDisputeEventProcessor>();
                 var checkouts = scope.ServiceProvider.GetRequiredService<ICheckoutCompletionEventProcessor>();
-                var subscriptionResult = await subscriptions.ProcessNextAsync(stoppingToken);
-                LogOutcome(subscriptionResult, "subscription");
-                var invoiceResult = await invoices.ProcessNextAsync(stoppingToken);
-                LogOutcome(invoiceResult, "invoice");
-                var paymentIntentResult = await paymentIntents.ProcessNextAsync(stoppingToken);
-                LogOutcome(paymentIntentResult, "payment intent");
                 var refundResult = await refunds.ProcessNextAsync(stoppingToken);
                 LogOutcome(refundResult, "refund");
                 var disputeResult = await disputes.ProcessNextAsync(stoppingToken);
                 LogOutcome(disputeResult, "dispute");
                 var checkoutResult = await checkouts.ProcessNextAsync(stoppingToken);
                 LogOutcome(checkoutResult, "checkout completion");
-                if ((subscriptionResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
-                    (invoiceResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
-                    (paymentIntentResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
-                    (refundResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
+                if ((refundResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
                     (disputeResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
                     (checkoutResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy))
                     await Task.Delay(PollInterval, stoppingToken);

@@ -61,46 +61,6 @@ public sealed class BillingDbContext : DbContext
         events.Property(stripeEvent => stripeEvent.LastFailureCategory).HasMaxLength(32).IsUnicode(false);
         events.HasIndex(stripeEvent => new { stripeEvent.ProcessingState, stripeEvent.NextAttemptAt, stripeEvent.ReceivedAt });
 
-        var subscriptions = modelBuilder.Entity<SubscriptionSnapshotRecord>();
-        subscriptions.ToTable("SubscriptionSnapshots", table => table.HasCheckConstraint("CK_SubscriptionSnapshots_PendingUpdate",
-            "([HasPendingUpdate] IS NOT NULL AND [HasPendingUpdate] = 1 AND [PendingUpdateExpiresAt] IS NOT NULL) OR (([HasPendingUpdate] IS NULL OR [HasPendingUpdate] = 0) AND [PendingUpdateExpiresAt] IS NULL)"));
-        subscriptions.HasKey(subscription => subscription.Reference);
-        subscriptions.Property(subscription => subscription.Reference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
-        subscriptions.Property(subscription => subscription.CustomerReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
-        subscriptions.Property(subscription => subscription.Status).HasMaxLength(64).IsRequired();
-        subscriptions.Property(subscription => subscription.LastEventReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
-        subscriptions.HasOne<BillingAccountRecord>().WithMany().HasForeignKey(subscription => subscription.BillingAccountId)
-            .OnDelete(DeleteBehavior.Restrict);
-        subscriptions.HasOne<StripeWebhookRecord>().WithMany().HasForeignKey(subscription => subscription.LastEventReference)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        var invoices = modelBuilder.Entity<InvoiceSnapshotRecord>();
-        invoices.ToTable("InvoiceSnapshots", table => table.HasCheckConstraint("CK_InvoiceSnapshots_Amounts", "[AmountDue] >= 0 AND [AmountPaid] >= 0"));
-        invoices.HasKey(invoice => invoice.Reference);
-        invoices.Property(invoice => invoice.Reference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
-        invoices.Property(invoice => invoice.CustomerReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
-        invoices.Property(invoice => invoice.SubscriptionReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
-        invoices.Property(invoice => invoice.Status).HasMaxLength(64).IsRequired();
-        invoices.Property(invoice => invoice.Currency).HasMaxLength(16).IsRequired();
-        invoices.Property(invoice => invoice.LastEventReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
-        invoices.HasOne<BillingAccountRecord>().WithMany().HasForeignKey(invoice => invoice.BillingAccountId)
-            .OnDelete(DeleteBehavior.Restrict);
-        invoices.HasOne<StripeWebhookRecord>().WithMany().HasForeignKey(invoice => invoice.LastEventReference)
-            .OnDelete(DeleteBehavior.Restrict);
-
-        var paymentIntents = modelBuilder.Entity<PaymentIntentSnapshotRecord>();
-        paymentIntents.ToTable("PaymentIntentSnapshots", table => table.HasCheckConstraint("CK_PaymentIntentSnapshots_Amounts", "[Amount] >= 0 AND [AmountReceived] >= 0"));
-        paymentIntents.HasKey(intent => intent.Reference);
-        paymentIntents.Property(intent => intent.Reference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
-        paymentIntents.Property(intent => intent.CustomerReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
-        paymentIntents.Property(intent => intent.Status).HasMaxLength(64).IsRequired();
-        paymentIntents.Property(intent => intent.Currency).HasMaxLength(16).IsRequired();
-        paymentIntents.Property(intent => intent.LastEventReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
-        paymentIntents.HasOne<BillingAccountRecord>().WithMany().HasForeignKey(intent => intent.BillingAccountId)
-            .OnDelete(DeleteBehavior.Restrict);
-        paymentIntents.HasOne<StripeWebhookRecord>().WithMany().HasForeignKey(intent => intent.LastEventReference)
-            .OnDelete(DeleteBehavior.Restrict);
-
         var refunds = modelBuilder.Entity<RefundSnapshotRecord>();
         refunds.ToTable("RefundSnapshots", table => table.HasCheckConstraint("CK_RefundSnapshots_Amount", "[Amount] >= 0"));
         refunds.HasKey(refund => refund.Reference);
@@ -164,14 +124,14 @@ public sealed class BillingDbContext : DbContext
         completions.ToTable("CheckoutCompletions", table =>
         {
             table.HasCheckConstraint("CK_CheckoutCompletions_OperationId_NotEmpty", "[OperationId] <> '00000000-0000-0000-0000-000000000000'");
-            table.HasCheckConstraint("CK_CheckoutCompletions_PaymentStatus", "[PaymentStatus] IS NULL OR ([PaymentStatus] = N'paid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'paid')) OR ([PaymentStatus] = N'unpaid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'unpaid')) OR ([PaymentStatus] = N'no_payment_required' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'no_payment_required'))");
+            table.HasCheckConstraint("CK_CheckoutCompletions_PaymentStatus", "([PaymentStatus] = N'paid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'paid')) OR ([PaymentStatus] = N'unpaid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'unpaid')) OR ([PaymentStatus] = N'no_payment_required' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'no_payment_required'))");
         });
         completions.HasKey(item => item.SessionReference);
         completions.Property(item => item.SessionReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
         completions.Property(item => item.CustomerReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
         completions.Property(item => item.SubscriptionReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
         completions.Property(item => item.RequestData).HasMaxLength(16000).IsRequired();
-        completions.Property(item => item.PaymentStatus).HasMaxLength(32).UseCollation("Latin1_General_100_BIN2");
+        completions.Property(item => item.PaymentStatus).HasMaxLength(32).UseCollation("Latin1_General_100_BIN2").IsRequired();
         completions.Property(item => item.LastEventReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
         completions.HasIndex(item => item.SubscriptionReference).IsUnique();
         completions.HasIndex(item => new { item.BillingAccountId, item.OperationId }).IsUnique();
