@@ -1,7 +1,7 @@
 [project]
 site_name = "The Dev Desk | Billing"
 site_description = "Documentation for The Dev Desk billing service"
-site_url = "https://the-dev-desk.github.io/billing-service/"
+site_url = "https://docs.thedevdesk.com/billing-service/"
 repo_url = "https://github.com/The-Dev-Desk/billing-service/"
 repo_name = "The-Dev-Desk/billing-service"
 edit_uri = "edit/main/docs/"
