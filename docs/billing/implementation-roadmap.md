@@ -103,8 +103,9 @@ backward compatibility: the service has not been deployed.
   call retains the fence; a recorded response is not proof of application or
   payment. An unregistered orchestration layer checks payer and organization
   authority, the original Checkout basis, current provider items, and prices
-  before a first submission; a retry reauthorizes the saved allocation and uses
-  the exact persisted request. These are point-in-time checks, not a reservation.
+  before a first submission. It rechecks authority and the recorded Checkout
+  basis after provider preflight; a retry reauthorizes the saved allocation and
+  uses the exact persisted request. These are point-in-time checks, not a reservation.
   Reconciliation, recovery, a current allocation after a change, and a safe
   mutation endpoint remain incomplete.
 - The authorized change-status query can count up to two signed inbox

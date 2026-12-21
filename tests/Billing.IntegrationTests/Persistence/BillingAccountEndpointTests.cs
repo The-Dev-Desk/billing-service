@@ -2208,6 +2208,65 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(0, submitter.Calls);
         Assert.Null(await journal.FindAsync(account.Id, changeId, CancellationToken.None));
         validator.Fail = false;
+        validator.OnValidate = () => authorizer.DeniedOrganizations.Add(target);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Clear();
+        validator.OnValidate = () => authorizer.DeniedOrganizations.Add(authority);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Clear();
+        validator.OnValidate = () =>
+        {
+            using var context = fixture.CreateContext();
+            var completion = context.Set<CheckoutCompletionRecord>().Single(item => item.SessionReference == session);
+            completion.SubscriptionReference = $"sub_{Guid.NewGuid():N}";
+            context.SaveChanges();
+        };
+        await Assert.ThrowsAsync<InvalidDataException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        validator.OnValidate = null;
+        await using (var context = fixture.CreateContext())
+        {
+            var completion = await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.SessionReference == session);
+            completion.SubscriptionReference = subscription;
+            await context.SaveChangesAsync();
+        }
+        string originalRequest;
+        await using (var context = fixture.CreateContext())
+            originalRequest = (await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.SessionReference == session)).RequestData;
+        var originalOrganization = authority.ToString("D");
+        Assert.Contains(originalOrganization, originalRequest);
+        validator.OnValidate = () =>
+        {
+            using var context = fixture.CreateContext();
+            var completion = context.Set<CheckoutCompletionRecord>().Single(item => item.SessionReference == session);
+            completion.RequestData = originalRequest.Replace(originalOrganization, target.ToString("D"), StringComparison.Ordinal);
+            context.SaveChanges();
+        };
+        await Assert.ThrowsAsync<InvalidDataException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        await using (var context = fixture.CreateContext())
+        {
+            var completion = await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.SessionReference == session);
+            completion.RequestData = originalRequest;
+            await context.SaveChangesAsync();
+        }
+        const string originalPrice = "price_reports";
+        Assert.Contains(originalPrice, originalRequest);
+        validator.OnValidate = () =>
+        {
+            using var context = fixture.CreateContext();
+            var completion = context.Set<CheckoutCompletionRecord>().Single(item => item.SessionReference == session);
+            completion.RequestData = originalRequest.Replace(originalPrice, "price_changed", StringComparison.Ordinal);
+            context.SaveChanges();
+        };
+        await Assert.ThrowsAsync<InvalidDataException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        validator.OnValidate = null;
+        await using (var context = fixture.CreateContext())
+        {
+            var completion = await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.SessionReference == session);
+            completion.RequestData = originalRequest;
+            await context.SaveChangesAsync();
+        }
+        Assert.Equal(0, submitter.Calls);
+        Assert.Null(await journal.FindAsync(account.Id, changeId, CancellationToken.None));
         submitter.Fail = true;
         await Assert.ThrowsAsync<InvalidOperationException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
         var firstRequest = submitter.Request!.CanonicalData;
@@ -2555,6 +2614,7 @@ public sealed class BillingAccountEndpointTests
         public int Calls { get; private set; }
         public bool Fail { get; set; }
         public bool Block { get; set; }
+        public Action? OnValidate { get; set; }
         public IReadOnlyCollection<string> LastPrices { get; private set; } = [];
         public bool LastTokenCanBeCanceled { get; private set; }
         public CancellationToken LastToken { get; private set; }
@@ -2569,6 +2629,7 @@ public sealed class BillingAccountEndpointTests
                 throw new CheckoutPriceConfigurationException();
             if (Block)
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            OnValidate?.Invoke();
         }
     }
 
