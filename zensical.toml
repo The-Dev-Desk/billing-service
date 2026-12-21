@@ -7,8 +7,8 @@ repo_name = "The-Dev-Desk/billing-service"
 edit_uri = "edit/main/docs/"
 extra_css = ["assets/portal.css"]
 nav = [
-  { "Home" = "index.md" },
-  { "Docs home" = "https://docs.thedevdesk.com/" },
+  { "Home" = "https://docs.thedevdesk.com/" },
+  { "Overview" = "index.md" },
   { "Architecture" = "billing/architecture.md" },
   { "Contributing" = "billing/contributing.md" },
 ]
