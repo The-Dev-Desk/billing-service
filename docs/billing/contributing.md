@@ -826,7 +826,10 @@ then publishes them and reports immutable digests in the job summary. If main
 moves during validation, dispatch again. A failure during publication may leave
 one image in the registry; a failed run is not an approved image pair. Review
 package access, retention, and current GitHub Container Registry charges before
-use. No registry or Azure deployment is performed by local tests.
+use. Required reviewers may be unavailable for private repositories on some
+GitHub plans; verify [environment protection availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+before relying on this workflow. No registry or Azure deployment is performed
+by local tests.
 
 The backend follows Identity's Azure AD-authenticated remote-state pattern; use
 separate state and restricted access for each environment. Never commit backend
