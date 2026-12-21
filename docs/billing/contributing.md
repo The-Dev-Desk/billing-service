@@ -958,16 +958,96 @@ publication process does not automatically copy images to ACR. Review the plan,
 the migration, SQL networking and Entra configuration, then provision the
 identity's database user and only the permissions needed by the reviewed
 migration. Keep those permissions separate from the API identity and restrict
-who can change or start the job. Before every execution, independently confirm a
-restorable backup, the job configuration and image, and that no other migration
-is running. Use an explicitly approved operator procedure; no approval-gated
-migration workflow is provided yet. Inspect a failed or uncertain execution
-before retrying, and verify the resulting database schema afterward.
+who can change or start the job.
 
-The Terraform tests are mocked. Neither managed-identity SQL authentication nor
-the job, its permissions, networking, registry access, or migration execution
-has been verified in Azure. The resource can incur Container Apps, registry,
-SQL, networking, and monitoring charges when provisioned or run.
+### Approval-gated development migration
+
+The manual `Migrate development database` workflow runs only on current `main`
+and uses the `development-migration` GitHub environment. Before enabling it:
+
+1. Configure that environment with at least one individually named required
+   reviewer (team-only reviewers are insufficient), prevent self-approval and
+   administrative bypass where supported, and restrict its deployment branches
+   to `main`. Verify these protections are enforced by the repository's GitHub
+   plan. Restrict changes to the workflow, environment, repository variables,
+   and its credentials to trusted administrators.
+2. Configure environment secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and
+   `AZURE_SUBSCRIPTION_ID` for a dedicated GitHub OIDC identity. Its federated
+   credential must be restricted to this repository and environment. Scope its
+   Azure access to reading this job and its executions and starting this job;
+   it must not be able to modify the job, its identity, or its image. This is
+	  distinct from the job's user-assigned SQL migration identity. Start access
+   itself is sensitive: Azure permits execution-template overrides and access
+   to the job's available identities and secrets even without job write access.
+   The workflow sends no overrides, but its OIDC identity must be trusted not to
+   bypass it. Do not grant permissions as part of running this workflow.
+3. Independently review the migration and a verified restorable backup. Verify
+   that the exact ACR digest is present and is the trusted migration image for
+	  the current `main` commit. The image publication workflow in PR #22 publishes
+   to GHCR, not ACR: it does not transfer the image or establish its ACR
+   provenance. Neither a digest nor an image revision label alone proves build
+   provenance. Until a trustworthy independent verification of publication,
+   transfer and revision is available, **do not run this workflow**.
+4. Independently inspect the complete job configuration in a secure context,
+	  including its SQL target, environment, registry, managed identity,
+   and image. Confirm its identity is separate from the API identity and has
+	  only the reviewed database permissions. The gate rejects job secrets and
+   requires the foundation's 1,800-second replica timeout. Set environment variables
+   `MIGRATION_RESOURCE_GROUP`, `MIGRATION_JOB_NAME`,
+   `MIGRATION_IDENTITY_RESOURCE_ID`, `MIGRATION_TRUSTED_IMAGE`, and
+   `MIGRATION_TRUSTED_REVISION` to the reviewed values. The revision is the
+   full lowercase current main commit SHA; the image must be the full lowercase
+   `<registry>.azurecr.io/billing/migrate@sha256:<digest>` reference.
+5. After reviewing the job, compute its configuration fingerprint with the
+   following read-only PowerShell commands in a secure operator session. They
+   print only the hash, not the job configuration; do not enable shell tracing
+   or log the returned configuration. Set environment variable
+   `MIGRATION_TRUSTED_JOB_SHA256` to the resulting lowercase hash. Repeat the
+   review and update the trusted values whenever the reviewed image, revision,
+   or configuration changes. GitHub repository-level fallback variables must
+   be equally restricted; do not let untrusted users change any trusted value.
+
+   ```powershell
+	  $json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,identity:identity,configuration:properties.configuration,template:properties.template}' --output json --only-show-errors
+   if ($LASTEXITCODE -ne 0) { throw 'Unable to read the job.' }
+   $canonical = ($json -join "`n" | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress)
+   [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
+   ```
+
+   Use PowerShell 7 and the same Azure CLI output shape as the GitHub runner;
+   serialization or provider changes can alter the fingerprint and fail closed.
+
+Before each run, confirm no other migration is active and keep all other job
+starters and configuration writers excluded until this run finishes. GitHub
+concurrency only serializes runs in this repository's group; Azure's list and
+start operations are not an atomic lock, and other Azure principals can race
+them. Azure's execution history is not a distributed lock or a complete audit
+log. The workflow cannot enforce this prerequisite or prove the image's origin.
+Prevent parallel or external starts and configuration changes with independently
+managed access controls and an operator procedure. Also exclude other migration
+mechanisms against the same database. If any prerequisite cannot be established,
+do not run.
+
+Dispatch the workflow on `main`, provide the exact trusted ACR digest and enter
+`APPLY` only after review and backup confirmation; a configured individual
+reviewer other than the requester must approve the environment. The script
+requires that recorded approval for the current run. Re-runs are rejected:
+dispatch a new run for a fresh approval because GitHub review history is not
+scoped to an attempt. The script rechecks main, the reviewer configuration,
+the reviewed full configuration fingerprint and job invariants, rejects active
+or unknown execution states, starts without overrides, and waits for the named
+execution to succeed. Its checks are point-in-time and do not prevent an
+administrator from changing protections or main immediately afterward. A failed
+or timed-out workflow does not imply the migration stopped: inspect Azure and
+the database before retrying. Verify the resulting schema afterward. Test the
+local, credential-free gate checks with `pwsh -NoProfile -File
+scripts/test-dev-migration.ps1`.
+
+The Terraform and workflow tests are mocked. GitHub environment protections,
+image provenance and transfer, managed-identity SQL authentication, the job,
+its permissions, networking, registry access, and migration execution have not
+been verified in their real environments. The resource can incur Container
+Apps, registry, SQL, networking, and monitoring charges when provisioned or run.
 
 ## Documentation site
 

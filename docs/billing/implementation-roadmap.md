@@ -134,9 +134,12 @@ backward compatibility: the service has not been deployed.
   deployment environments. Database migration is a separately approved workflow.
   Treat those files as patterns, not proof that Billing infrastructure is deployed.
 - An optional, manual Terraform migration job uses a separate managed identity,
-  an ACR digest, one replica, and no automatic retries. SQL user provisioning,
-  execution approvals, a migration workflow, and real Azure validation remain
-  outstanding; the job is disabled by default and has not run in Azure.
+  an ACR digest, one replica, and no automatic retries. A manually approved
+  workflow checks a separately trusted image and job configuration, but cannot
+  establish image provenance or serialize external Azure actors. SQL user
+  provisioning, actual GitHub protections, image transfer and provenance, and
+  real Azure validation remain outstanding; the job is disabled by default and
+  has not run in Azure.
 - [Pull request #3](https://github.com/The-Dev-Desk/billing-service/pull/3)
   added a container CI build and smoke test. Terraform, Azure deployment, and
   the rest of phase 7 remain incomplete.
@@ -144,10 +147,10 @@ backward compatibility: the service has not been deployed.
   reason, event type, and prior failure atomically with requeuing. This is not a
   tamper-proof audit or proof of successful processing; independent SQL auditing,
   restricted permissions, retention, and production recovery remain outstanding.
-- [Draft pull request #27](https://github.com/The-Dev-Desk/billing-service/pull/27)
-  preserves the integrated work in progress. It overlaps with the separately
-  proposed image publication, webhook operations, and recovery audit changes;
-  reconcile those pull requests before merging. It does not complete phase 3 or 4.
+- [Pull request #27](https://github.com/The-Dev-Desk/billing-service/pull/27)
+  integrates the experimental seat and subscription-change foundations with
+  image publication, webhook operations, and recovery auditing. It does not
+  complete phase 3 or 4.
 
 ## Delivery and cost guardrails
 
