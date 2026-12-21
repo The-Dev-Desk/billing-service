@@ -177,9 +177,6 @@ public sealed class StripeSubscriptionChangeSandboxTests
         }
     }
 
-    private static string RequiredSetting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value && value == value.Trim()
-        ? value : throw new InvalidOperationException($"The required sandbox setting {name} is missing or invalid.");
-
     private static async Task<IReadOnlyList<Event>> FindEventsAsync(EventService events, DateTime start, List<string> types,
         Func<IReadOnlyList<Event>, bool> found, CancellationToken cancellationToken)
     {
@@ -208,15 +205,4 @@ public sealed class StripeSubscriptionChangeSandboxTests
 
     private static bool HasKey(Event item, string expected) => string.Equals(item.Request?.IdempotencyKey, expected, StringComparison.Ordinal);
 
-    private static async Task<T> ProviderAsync<T>(Func<Task<T>> operation, string stage)
-    {
-        try
-        {
-            return await operation();
-        }
-        catch (Exception exception) when (exception is StripeException or HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
-        {
-            throw new InvalidOperationException($"Stripe sandbox test failed during {stage}; inspect the sandbox without exposing provider responses.");
-        }
-    }
 }
