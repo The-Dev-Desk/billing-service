@@ -45,6 +45,20 @@ The initial migration is a clean baseline for a fresh development database; it
 does not upgrade databases created with the earlier undeployed migration history.
 Do not clear existing data to make a migration succeed.
 
+`infra/Dockerfile.migrate` builds a separate, non-root EF migration bundle, as
+in Identity. From the repository root, `bash scripts/test-migration-image.sh`
+builds the image and verifies it against a disposable Docker SQL Server. The
+test requires Docker, Bash, and OpenSSL; it does not connect to Azure or an
+existing database. CI runs the same test. The image requires
+`BILLING_MIGRATIONS_CONNECTION` at runtime and does not embed credentials.
+
+The image is an artifact, not a deployment workflow. Before using it against a
+real environment, establish and approve the immutable image, target database,
+least-privilege migration identity, backup and restore plan, network access, and
+separate protected migration workflow. Do not pass connection strings as
+command-line arguments or store them in the image. No production migration is
+automated or authorized by this smoke test.
+
 ## Local sandbox secrets
 
 For a step-by-step Stripe sandbox, test-price, and local webhook-forwarding

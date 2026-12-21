@@ -19,7 +19,7 @@ backward compatibility: the service has not been deployed.
 | 4. Subscription changes | Not complete | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. |
 | 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
 | 6. Release hardening | Not complete | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. |
-| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. |
+| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. A migration image is smoke-tested against disposable SQL; an approved deployment workflow and actual Azure validation remain outstanding. |
 
 ## Current state and next steps
 
