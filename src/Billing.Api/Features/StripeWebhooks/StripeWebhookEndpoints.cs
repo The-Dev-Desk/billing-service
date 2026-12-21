@@ -25,6 +25,7 @@ internal static class StripeWebhookEndpoints
         builder.Services.AddScoped<IRefundEventProcessor, RefundEventProcessor>();
         builder.Services.AddScoped<IDisputeEventProcessor, DisputeEventProcessor>();
         builder.Services.AddScoped<ICheckoutCompletionEventProcessor, CheckoutCompletionEventProcessor>();
+        builder.Services.AddSingleton<WebhookReconciliationMetrics>();
         builder.Services.AddHostedService<WebhookReconciliationWorker>();
     }
 
