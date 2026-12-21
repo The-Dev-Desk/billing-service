@@ -1,0 +1,60 @@
+name: Migrate development database
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Independently reviewed immutable ACR migration image
+        required: true
+        type: string
+      confirmation:
+        description: Enter APPLY after review and confirmation of a verified restorable backup
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: development-migration
+    concurrency:
+      group: development-migration
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Confirm backup and migration review
+        shell: pwsh
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if ($env:CONFIRMATION -cne 'APPLY') { throw 'Enter APPLY only after review and confirmation of a restorable backup.' }
+      - name: Authenticate to Azure
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify and run the migration job
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESOURCE_GROUP: ${{ vars.MIGRATION_RESOURCE_GROUP }}
+          JOB_NAME: ${{ vars.MIGRATION_JOB_NAME }}
+          TRUSTED_IMAGE: ${{ vars.MIGRATION_TRUSTED_IMAGE }}
+          TRUSTED_REVISION: ${{ vars.MIGRATION_TRUSTED_REVISION }}
+          TRUSTED_JOB_SHA256: ${{ vars.MIGRATION_TRUSTED_JOB_SHA256 }}
+          MIGRATION_IDENTITY: ${{ vars.MIGRATION_IDENTITY_RESOURCE_ID }}
+          IMAGE: ${{ inputs.image }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          ./infra/run-dev-migration.ps1 -ResourceGroup $env:RESOURCE_GROUP -JobName $env:JOB_NAME -Image $env:IMAGE -TrustedImage $env:TRUSTED_IMAGE -TrustedRevision $env:TRUSTED_REVISION -TrustedJobSha256 $env:TRUSTED_JOB_SHA256 -MigrationIdentity $env:MIGRATION_IDENTITY -Confirmation $env:CONFIRMATION
