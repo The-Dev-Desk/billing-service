@@ -695,10 +695,51 @@ and counter `billing.webhook.reconciliation.attempts`. Its only dimensions are
 polls, and contains no event, payer, or customer identifiers. A retry or failure
 is not a successful reconciliation. Counters are process-local and reset on
 restart; a process or collector failure can lose measurements. They are not a
-durable audit record, do not report the current backlog, and do not prove that
-the worker is running. No exporter, monitoring service, or alerts are configured
-here. A separately approved collector and alerting setup may incur costs and is
-still required before relying on these signals operationally.
+durable audit record and do not report the current backlog. The same meter also
+emits the tag-free counters `billing.webhook.reconciliation.cycles` after all
+three projections are polled and `billing.webhook.reconciliation.database_failures`
+when a transient SQL failure causes a retry. A collector can alert on missing
+cycle increments while the worker is expected to run, or on database failures;
+cycles can occur while queues are empty or locks are busy and do not prove that
+events are being reconciled. No exporter, monitoring service, or alerts are
+configured here. A separately approved collector and alerting setup may incur
+costs and is still required before relying on these signals operationally.
+
+For **development test data only**, an authorized database operator can inspect
+the current inbox backlog without selecting event identifiers or payloads. The
+`unhandled` row contains event types that the current worker intentionally does
+not process; its pending count is not a worker queue. `delayed` is a subset of
+pending records scheduled for a future retry. This point-in-time query is not an
+alert, does not prove webhook delivery, and requires restricted database access.
+
+```sql
+WITH [classifications] AS (
+	SELECT CASE
+		WHEN [EventType] COLLATE Latin1_General_100_BIN2 IN
+			('refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated') THEN 'refund'
+		WHEN [EventType] COLLATE Latin1_General_100_BIN2 IN
+			('charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed',
+			 'charge.dispute.funds_withdrawn', 'charge.dispute.funds_reinstated') THEN 'dispute'
+		WHEN [EventType] COLLATE Latin1_General_100_BIN2 IN
+			('checkout.session.completed', 'checkout.session.async_payment_succeeded',
+			 'checkout.session.async_payment_failed') THEN 'checkout'
+		ELSE 'unhandled'
+	END AS [Projection], [ProcessingState], [NextAttemptAt], [ReceivedAt]
+	FROM [StripeWebhookEvents]
+	WHERE [ProcessingState] IS NULL OR [ProcessingState] = 'failed'
+), [projections] AS (
+	SELECT [Projection] FROM (VALUES ('refund'), ('dispute'), ('checkout'), ('unhandled')) AS [names]([Projection])
+)
+SELECT [p].[Projection],
+	COUNT_BIG(CASE WHEN [c].[Projection] IS NOT NULL AND [c].[ProcessingState] IS NULL THEN 1 END) AS [Pending],
+	COUNT_BIG(CASE WHEN [c].[Projection] IS NOT NULL AND [c].[ProcessingState] IS NULL AND [c].[NextAttemptAt] > SYSUTCDATETIME() THEN 1 END) AS [Delayed],
+	COUNT_BIG(CASE WHEN [c].[ProcessingState] = 'failed' THEN 1 END) AS [Failed],
+	MIN(CASE WHEN [c].[ProcessingState] IS NULL THEN [c].[ReceivedAt] END) AS [OldestPendingAt]
+FROM [projections] AS [p]
+LEFT JOIN [classifications] AS [c] ON [c].[Projection] = [p].[Projection]
+GROUP BY [p].[Projection]
+ORDER BY [p].[Projection];
+```
 
 For **development test data only**, an authorized database operator can inspect
 failed records without selecting their sensitive payloads:

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics.Metrics;
 using Billing.Api.Features.StripeWebhooks;
 using Billing.Application.Payments;
@@ -37,7 +38,7 @@ public sealed class WebhookReconciliationMetricsTests
                     outcome = tag.Value as string;
             }
             measurements.Enqueue((instrument.Name, value, projection, outcome, tags.Length));
-            if (measurements.Count >= 3)
+            if (instrument.Name == "billing.webhook.reconciliation.cycles")
                 recorded.TrySetResult();
         });
         listener.Start();
@@ -58,7 +59,8 @@ public sealed class WebhookReconciliationMetricsTests
         await recorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await worker.StopAsync(CancellationToken.None);
 
-        var items = measurements.ToArray();
+        var all = measurements.ToArray();
+        var items = all.Where(item => item.Instrument == "billing.webhook.reconciliation.attempts").ToArray();
         Assert.Equal(3, items.Length);
         Assert.All(items, item =>
         {
@@ -69,6 +71,51 @@ public sealed class WebhookReconciliationMetricsTests
         Assert.Contains(items, item => item.Projection == "refund" && item.Outcome == "processed");
         Assert.Contains(items, item => item.Projection == "dispute" && item.Outcome == "retry");
         Assert.Contains(items, item => item.Projection == "checkout" && item.Outcome == "failed");
+        Assert.Contains(all, item => item.Instrument == "billing.webhook.reconciliation.cycles" && item.Value == 1 && item.TagCount == 0);
+        Assert.DoesNotContain(all, item => item.Instrument == "billing.webhook.reconciliation.database_failures");
+    }
+
+    /// <summary>Reports a transient SQL failure without claiming that the worker completed a cycle.</summary>
+    [Fact]
+    public async Task Worker_RecordsTransientDatabaseFailureWithoutCompletedCycle()
+    {
+        using var meter = new Meter("Billing.WebhookReconciliation.Tests.DatabaseFailure");
+        using var listener = new MeterListener();
+        var measurements = new ConcurrentQueue<(string Instrument, long Value, int TagCount)>();
+        var recorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (ReferenceEquals(instrument.Meter, meter))
+                current.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            measurements.Enqueue((instrument.Name, value, tags.Length));
+            if (instrument.Name == "billing.webhook.reconciliation.database_failures")
+                recorded.TrySetResult();
+        });
+        listener.Start();
+        using var metrics = new WebhookReconciliationMetrics(meter);
+        using var services = new ServiceCollection()
+            .AddSingleton<IRefundEventProcessor>(new FailingProcessor())
+            .AddSingleton<IDisputeEventProcessor>(new Processor(WebhookEventProcessResult.Idle))
+            .AddSingleton<ICheckoutCompletionEventProcessor>(new Processor(WebhookEventProcessResult.Idle))
+            .BuildServiceProvider();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Billing:WebhookProcessing:Enabled"] = "true"
+        }).Build();
+        using var worker = new WebhookReconciliationWorker(services.GetRequiredService<IServiceScopeFactory>(), configuration,
+            NullLogger<WebhookReconciliationWorker>.Instance, metrics);
+
+        await worker.StartAsync(CancellationToken.None);
+        await recorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await worker.StopAsync(CancellationToken.None);
+
+        var failure = Assert.Single(measurements);
+        Assert.Equal("billing.webhook.reconciliation.database_failures", failure.Instrument);
+        Assert.Equal(1, failure.Value);
+        Assert.Equal(0, failure.TagCount);
     }
 
     /// <summary>Ignores idle and contended polls and rejects unexpected values.</summary>
@@ -129,5 +176,15 @@ public sealed class WebhookReconciliationMetricsTests
 
         public Task<WebhookEventProcessResult> ProcessNextAsync(CancellationToken cancellationToken) =>
             Task.FromResult(Interlocked.Increment(ref calls) == 1 ? first : WebhookEventProcessResult.Idle);
+    }
+
+    private sealed class FailingProcessor : IRefundEventProcessor
+    {
+        public Task<WebhookEventProcessResult> ProcessNextAsync(CancellationToken cancellationToken) => throw new TransientDatabaseException();
+    }
+
+    private sealed class TransientDatabaseException : DbException
+    {
+        public override bool IsTransient => true;
     }
 }
