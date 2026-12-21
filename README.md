@@ -27,7 +27,9 @@ dotnet run --project .\src\Billing.Api\Billing.Api.csproj --launch-profile https
 
 The development API listens on `https://localhost:7228`. `/health` is a
 process liveness check only; it does not check Stripe or a database. The
-OpenAPI document is available at `/openapi/v1.json` in Development.
+optional Development-only `/health/database` probe checks database connectivity,
+not billing readiness. The OpenAPI document is available at `/openapi/v1.json`
+in Development.
 Integration tests use a disposable SQL Server container and require Docker.
 The payer, Checkout, portal, subscription-query, invoice-query, payment-intent-query, refund-query, dispute-query, and webhook endpoints are disabled by default; their configuration
 and limitations are described in the [development guide](docs/billing/contributing.md).

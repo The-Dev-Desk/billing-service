@@ -45,6 +45,10 @@ backward compatibility: the service has not been deployed.
   share a 15-second deadline that also covers reading the response body. Tests
   cover stalled responses and caller cancellation. This does not resolve the
   cross-service authorization and revocation races.
+- An opt-in Development-only database health probe reports bounded SQL
+  connectivity independently of process liveness. It does not establish schema,
+  provider, worker, or end-to-end billing readiness; production monitoring and
+  alerting remain incomplete.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
   competing writes; Identity membership is checked on assignment. This is not

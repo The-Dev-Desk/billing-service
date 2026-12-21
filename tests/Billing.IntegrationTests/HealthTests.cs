@@ -31,6 +31,20 @@ public sealed class HealthTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Equal("Healthy", await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>Checks that database connectivity is not exposed by default.</summary>
+    [Fact]
+    public async Task DatabaseHealth_IsNotExposedByDefault()
+    {
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        using var response = await client.GetAsync("/health/database");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     /// <summary>Checks that the template weather endpoint is not exposed.</summary>
     [Fact]
     public async Task WeatherForecast_IsNotExposed()
