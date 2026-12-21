@@ -8,6 +8,7 @@ edit_uri = "edit/main/docs/"
 extra_css = ["assets/portal.css"]
 nav = [
   { "Home" = "index.md" },
+  { "Docs home" = "https://docs.thedevdesk.com/" },
   { "Architecture" = "billing/architecture.md" },
   { "Contributing" = "billing/contributing.md" },
 ]
