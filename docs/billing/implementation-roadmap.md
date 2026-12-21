@@ -15,7 +15,7 @@ backward compatibility: the service has not been deployed.
 | --- | --- | --- |
 | 1. Foundation | Complete | Reviewed Stripe overlap and the simplification changes; the solution build, 306 unit tests, 168 integration tests, strict documentation build, and EF model check passed. |
 | 2. Sandbox lifecycle | In progress | Verify signed webhook delivery and processing, authorized Checkout and payment-method updates, and cancellation in Stripe test mode. |
-| 3. Seats and access | Not complete | Define and implement organization/module seat assignments, Identity membership synchronization, and enforceable access; evaluate Stripe Entitlements. |
+| 3. Seats and access | In progress | Define and implement organization/module seat assignments, Identity membership synchronization, and enforceable access; evaluate Stripe Entitlements. |
 | 4. Subscription changes | Not complete | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. |
 | 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
 | 6. Release hardening | Not complete | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. |
@@ -42,6 +42,12 @@ backward compatibility: the service has not been deployed.
   share a 15-second deadline that also covers reading the response body. Tests
   cover stalled responses and caller cancellation. This does not resolve the
   cross-service authorization and revocation races.
+- An opt-in Development-only experiment records user assignments under the
+  original Checkout proposal's organization/module limits. SQL serializes
+  competing writes; Identity membership is checked on assignment. This is not
+  an entitlement or paid capacity: payment, later Stripe changes, membership
+  revocation, and cross-service authorization races remain unresolved. Do not
+  use it for access decisions. Phase 3 remains incomplete.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an

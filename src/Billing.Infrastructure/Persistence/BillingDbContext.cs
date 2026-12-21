@@ -138,6 +138,22 @@ public sealed class BillingDbContext : DbContext
         completions.HasOne<BillingAccountRecord>().WithMany().HasForeignKey(item => item.BillingAccountId).OnDelete(DeleteBehavior.Restrict);
         completions.HasOne<StripeWebhookRecord>().WithMany().HasForeignKey(item => item.LastEventReference).OnDelete(DeleteBehavior.Restrict);
 
+        var assignments = modelBuilder.Entity<SeatAssignmentRecord>();
+        assignments.ToTable("SeatAssignments", table =>
+        {
+            table.HasCheckConstraint("CK_SeatAssignments_BillingAccountId_NotEmpty", "[BillingAccountId] <> '00000000-0000-0000-0000-000000000000'");
+            table.HasCheckConstraint("CK_SeatAssignments_OrganizationId_NotEmpty", "[OrganizationId] <> '00000000-0000-0000-0000-000000000000'");
+            table.HasCheckConstraint("CK_SeatAssignments_UserId_NotEmpty", "[UserId] <> '00000000-0000-0000-0000-000000000000'");
+            table.HasCheckConstraint("CK_SeatAssignments_ModuleCode_Trimmed", "LEN([ModuleCode]) > 0 AND DATALENGTH([ModuleCode]) = DATALENGTH(LTRIM(RTRIM([ModuleCode])))");
+        });
+        assignments.HasKey(item => new { item.SessionReference, item.OrganizationId, item.ModuleCode, item.UserId });
+        assignments.Property(item => item.SessionReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
+        assignments.Property(item => item.ModuleCode).HasMaxLength(100).UseCollation("Latin1_General_100_BIN2");
+        assignments.HasOne<CheckoutCompletionRecord>().WithMany().HasForeignKey(item => new { item.BillingAccountId, item.SessionReference })
+            .HasPrincipalKey(item => new { item.BillingAccountId, item.SessionReference }).OnDelete(DeleteBehavior.Restrict);
+        assignments.HasOne<BillingOrganizationRecord>().WithMany().HasForeignKey(item => new { item.BillingAccountId, item.OrganizationId })
+            .HasPrincipalKey(item => new { item.BillingAccountId, item.OrganizationId }).OnDelete(DeleteBehavior.Restrict);
+
         var changes = modelBuilder.Entity<SubscriptionChangeOperationRecord>();
         changes.ToTable("SubscriptionChangeOperations", table =>
         {

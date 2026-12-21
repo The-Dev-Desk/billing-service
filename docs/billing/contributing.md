@@ -434,6 +434,29 @@ stale, and does not establish ongoing payment, settlement, or entitlements.
 A 404 may mean the
 worker has not processed the event; it does not prove that no subscription
 exists. Enabling Checkout does not enable the worker.
+
+For isolated Development testing only, set `Billing:SeatAssignments:Enabled=true`
+in addition to the payer and Checkout settings. For a recorded completion, use
+`GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/assignments?organizationId=<guid>&moduleCode=<code>`
+to list up to 20 assigned user IDs, with a nullable `nextCursor`; supply it as
+`after=<guid>` for the next page. Use `PUT` or `DELETE` on the same path with
+`/{userId}` appended before the query string to assign or remove a user. PUT
+and DELETE are idempotent. The caller must currently own the payer and every
+organization in the original proposal, and those organizations must remain
+linked. PUT also asks Identity for an active tenant membership and requires the
+caller to have Identity's tenant user-read permission. An unavailable or
+unauthorized proposal or member returns 404; the original proposal's seat limit
+returns 409 when full. Removing an assignment does not require the user to
+remain active. Responses are not cached.
+
+These records are **only assignments against the original Checkout proposal**.
+They can be recorded when Checkout is unpaid. They do not prove current Stripe
+quantities, subscription status, payment, continuing Identity membership, or
+access, and must not be used to grant access. Identity checks and Billing writes
+are not atomic; pagination is not a snapshot. Later subscription changes and
+revocation are not synchronized. Authoritative capacity, access decisions, and
+revocation remain unimplemented; do not enable this feature in production.
+
 An authorized caller can also request
 `GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/quantity-comparison`.
 The API aggregates the original journaled quantities by Stripe price and
