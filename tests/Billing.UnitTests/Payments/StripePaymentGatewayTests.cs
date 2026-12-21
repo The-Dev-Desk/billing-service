@@ -715,13 +715,14 @@ public sealed class StripePaymentGatewayTests
     [InlineData("{\"id\":\"cs_test_1\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"mode\":\"subscription\",\"status\":\"complete\",\"payment_status\":\"paid\"}")]
     [InlineData("{\"id\":\"cs_test_1\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"livemode\":false,\"mode\":\"payment\",\"status\":\"complete\",\"payment_status\":\"paid\"}")]
     [InlineData("{\"id\":\"cs_test_1\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"livemode\":false,\"mode\":\"subscription\",\"status\":\"complete\"}")]
+    [InlineData("{\"id\":\"cs_test_1\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"livemode\":false,\"mode\":\"subscription\",\"status\":\"complete\",\"payment_status\":\"unknown\"}")]
     [InlineData("{\"id\":\"cs_test_1\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"livemode\":false,\"mode\":\"subscription\",\"status\":\"unknown\",\"payment_status\":\"paid\"}")]
     [InlineData("{\"id\":\"cs_other\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"livemode\":false,\"mode\":\"subscription\",\"status\":\"complete\",\"payment_status\":\"paid\"}")]
     [InlineData("{\"id\":\"cs_test_1\",\"object\":\"checkout.session\",\"customer\":\"cus_test_1\",\"livemode\":false,\"mode\":\"subscription\",\"status\":\"complete\",\"payment_status\":\"paid\",\"subscription\":\"sub_bad/value\"}")]
     public async Task GetCheckoutStatus_RejectsInvalidProviderResponse(string response)
     {
         using var handler = new RecordingHandler(response);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => CheckoutStatusSource(handler).GetAsync("cs_test_1", "cus_test_1", CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() => CheckoutStatusSource(handler).GetAsync("cs_test_1", "cus_test_1", CancellationToken.None));
     }
 
     /// <summary>Rejects live or malformed Checkout references before contacting Stripe.</summary>

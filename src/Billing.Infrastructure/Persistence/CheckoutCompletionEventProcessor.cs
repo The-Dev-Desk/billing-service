@@ -45,9 +45,10 @@ public sealed class CheckoutCompletionEventProcessor : ICheckoutCompletionEventP
             state = await WebhookReconciliation.RequestProviderAsync(
                 token => provider.GetAsync(reference, account.CustomerReference!, token), cancellationToken);
         }
-        catch (InvalidOperationException exception)
+        catch (InvalidOperationException)
         {
-            throw new InvalidDataException("The provider returned an invalid Checkout session.", exception);
+            // Provider exception messages can contain sensitive response data.
+            throw new InvalidOperationException("The Checkout provider encountered an unexpected failure.");
         }
         if (state is null || !string.Equals(state.Reference, reference, StringComparison.Ordinal) || state.Status != "complete" ||
             state.PaymentStatus is not ("paid" or "unpaid" or "no_payment_required") || state.SubscriptionReference is null ||

@@ -145,6 +145,20 @@ public sealed class CheckoutCompletionEventProcessorTests
             record.PaymentStatus = invalid;
             await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
         }
+        source.PaymentStatus = "paid";
+        source.ThrowUnexpected = true;
+        var unexpected = await AddEventAsync(session);
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => processor.ProcessNextAsync(CancellationToken.None));
+        Assert.DoesNotContain("sensitive-provider-data", failure.ToString(), StringComparison.Ordinal);
+        await using (var verify = fixture.CreateContext())
+        {
+            var pending = await verify.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == unexpected);
+            Assert.Null(pending.ProcessingState);
+            Assert.Null(pending.LastFailureCategory);
+            Assert.Equal(0, pending.AttemptCount);
+        }
+        source.ThrowUnexpected = false;
+        Assert.Equal(WebhookEventProcessResult.Refreshed, await processor.ProcessNextAsync(CancellationToken.None));
     }
 
     /// <summary>Upgrades an existing completion without inventing a payment status.</summary>
@@ -231,11 +245,14 @@ public sealed class CheckoutCompletionEventProcessorTests
         public string? Subscription { get; set; } = subscription;
         public string Status { get; set; } = "complete";
         public string PaymentStatus { get; set; } = "unpaid";
+        public bool ThrowUnexpected { get; set; }
         public Task<CheckoutSessionStatus> GetAsync(string reference, string customerReference, CancellationToken cancellationToken)
         {
             Assert.Equal(session, reference);
             Assert.Equal(customer, customerReference);
             Calls++;
+            if (ThrowUnexpected)
+                throw new InvalidOperationException("sensitive-provider-data");
             return Task.FromResult(new CheckoutSessionStatus(session, Status, PaymentStatus, Subscription));
         }
     }

@@ -490,6 +490,17 @@ public sealed class BillingAccountEndpointTests
         Assert.Contains(previews.Items, item => item == new SubscriptionChangeItem("si_reports", null, 7, false));
         Assert.Contains(previews.Items, item => item == new SubscriptionChangeItem("si_dashboard", null, null, true));
         Assert.Contains(previews.Items, item => item == new SubscriptionChangeItem(null, "price_analytics", 2, false));
+        Assert.True(subscriptionReader.LastItemToken.CanBeCanceled);
+        Assert.Equal(subscriptionReader.LastItemToken, priceValidator.LastToken);
+        Assert.Equal(subscriptionReader.LastItemToken, previews.LastToken);
+        subscriptionReader.BlockItemReads = true;
+        var previewTimer = System.Diagnostics.Stopwatch.StartNew();
+        using var timedOutPreview = await client.PostAsJsonAsync(previewUrl, new { items = changedItems });
+        previewTimer.Stop();
+        subscriptionReader.BlockItemReads = false;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, timedOutPreview.StatusCode);
+        Assert.InRange(previewTimer.Elapsed, TimeSpan.FromSeconds(19), TimeSpan.FromSeconds(50));
+        Assert.Equal(1, previews.Calls);
         subscriptionReader.ItemsPage = new SubscriptionItemPage([new SubscriptionItemView("si_reports", "price_reports", 99, null, null)], null, false);
         using var driftedPreview = await client.PostAsJsonAsync(previewUrl, new { items = changedItems });
         Assert.Equal(HttpStatusCode.Conflict, driftedPreview.StatusCode);
@@ -555,7 +566,7 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, revokedComparison.StatusCode);
         using var revokedPreview = await revokedClient.PostAsJsonAsync(previewUrl, new { items = changedItems });
         Assert.Equal(HttpStatusCode.NotFound, revokedPreview.StatusCode);
-        Assert.Equal(13, subscriptionReader.ItemCalls);
+        Assert.Equal(14, subscriptionReader.ItemCalls);
         Assert.Equal(1, previews.Calls);
         await using var context = fixture.CreateContext();
         Assert.Equal(gateway.CustomerReference, (await context.BillingAccounts.SingleAsync(item => item.Id == account.Id)).CustomerReference);
@@ -2141,12 +2152,14 @@ public sealed class BillingAccountEndpointTests
         public bool Block { get; set; }
         public IReadOnlyCollection<string> LastPrices { get; private set; } = [];
         public bool LastTokenCanBeCanceled { get; private set; }
+        public CancellationToken LastToken { get; private set; }
 
         public async Task ValidateAsync(IReadOnlyCollection<string> priceReferences, CancellationToken cancellationToken)
         {
             Calls++;
             LastPrices = priceReferences.ToArray();
             LastTokenCanBeCanceled = cancellationToken.CanBeCanceled;
+            LastToken = cancellationToken;
             if (Fail)
                 throw new CheckoutPriceConfigurationException();
             if (Block)
@@ -2189,6 +2202,7 @@ public sealed class BillingAccountEndpointTests
         public string? CustomerReference { get; private set; }
         public string? SubscriptionReference { get; private set; }
         public IReadOnlyList<SubscriptionChangeItem> Items { get; private set; } = [];
+        public CancellationToken LastToken { get; private set; }
 
         public Task<SubscriptionChangePreview> PreviewAsync(string customerReference, string subscriptionReference,
             IReadOnlyList<SubscriptionChangeItem> items, CancellationToken cancellationToken)
@@ -2197,6 +2211,7 @@ public sealed class BillingAccountEndpointTests
             CustomerReference = customerReference;
             SubscriptionReference = subscriptionReference;
             Items = items.ToArray();
+            LastToken = cancellationToken;
             return Task.FromResult(new SubscriptionChangePreview(subscriptionReference, "usd", 1200, 1200, DateTimeOffset.UtcNow));
         }
     }
@@ -2212,6 +2227,7 @@ public sealed class BillingAccountEndpointTests
         public int ItemCalls { get; private set; }
         public bool BlockItemReads { get; set; }
         public string? ItemCursor { get; private set; }
+        public CancellationToken LastItemToken { get; private set; }
         public SubscriptionItemPage ItemsPage { get; set; } = new([new SubscriptionItemView("si_test_1", "price_reports", 2, null, null)], null);
 
         public Task<SubscriptionPage> ListAsync(string customerReference, string? startingAfter, CancellationToken cancellationToken)
@@ -2230,6 +2246,7 @@ public sealed class BillingAccountEndpointTests
             ItemCursor = startingAfter;
             ItemCustomerReference = customerReference;
             ItemSubscriptionReference = subscriptionReference;
+            LastItemToken = cancellationToken;
             if (subscriptionReference != SubscriptionReference)
                 throw new SubscriptionAccessException();
             if (BlockItemReads)

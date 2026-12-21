@@ -55,7 +55,9 @@ public sealed class SubscriptionChangePreviewService
         await proposals.EnsureAuthorizedAsync(accountId, basis.Completion.Proposal with { Items = draft.Items }, accessToken, cancellationToken);
         var desired = draft.Items.GroupBy(item => catalog.ResolvePrice(item.ModuleCode), StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Sum(item => (long)item.Seats), StringComparer.Ordinal);
-        var page = await subscriptions.ListItemsAsync(customer, basis.Completion.SubscriptionReference, null, cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var page = await subscriptions.ListItemsAsync(customer, basis.Completion.SubscriptionReference, null, timeout.Token);
         if (page.HasPendingUpdate != false || page.PendingUpdateExpiresAt is not null ||
             CheckoutQuantityComparisonService.Compare(basis.OriginalLines, page).Matches != true ||
             page.Items.Select(item => item.PriceReference).Distinct(StringComparer.Ordinal).Count() != page.Items.Count)
@@ -63,7 +65,7 @@ public sealed class SubscriptionChangePreviewService
         var changes = SubscriptionChangeItemPlanner.Plan(page.Items, desired);
         if (changes.Count is 0 or > 20)
             throw new SubscriptionChangePreviewUnavailableException();
-        await prices.ValidateAsync(desired.Keys.ToArray(), cancellationToken);
-        return await provider.PreviewAsync(customer, basis.Completion.SubscriptionReference, changes, cancellationToken);
+        await prices.ValidateAsync(desired.Keys.ToArray(), timeout.Token);
+        return await provider.PreviewAsync(customer, basis.Completion.SubscriptionReference, changes, timeout.Token);
     }
 }
