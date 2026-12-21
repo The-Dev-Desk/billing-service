@@ -39,8 +39,11 @@ backward compatibility: the service has not been deployed.
   sandbox had no Stripe v1 webhook endpoints or v2 event destinations when
   inspected; forwarding or a new destination is still needed for delivery.
 - A real Checkout payment and a complete portal lifecycle have not been
-  verified. Subscription changes, seat enforcement, and entitlement handling are
-  not implemented. Routes remain Development-only and test-mode-only.
+  verified. A provider-only sandbox test confirmed that creating a restricted
+  cancellation session leaves a synthetic subscription unchanged; it did not
+  exercise the hosted customer action or Billing authorization. Subscription
+  changes, seat enforcement, and entitlement handling are not implemented.
+  Routes remain Development-only and test-mode-only.
 - As an initial phase 6 hardening step, Identity's tenant and owner checks now
   share a 15-second deadline that also covers reading the response body. Tests
   cover stalled responses and caller cancellation. This does not resolve the

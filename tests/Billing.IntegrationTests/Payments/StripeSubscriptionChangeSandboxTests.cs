@@ -1,8 +1,8 @@
-using System.Text.Json;
 using Billing.Application.Payments;
 using Billing.Infrastructure.Payments;
 using Stripe;
 using Xunit;
+using static Billing.IntegrationTests.Payments.StripeSandboxTestSupport;
 
 namespace Billing.IntegrationTests.Payments;
 
@@ -18,6 +18,7 @@ public sealed class StripeSandboxFactAttribute : FactAttribute
 }
 
 /// <summary>Verifies the unexposed change submitter against an explicitly configured Stripe sandbox.</summary>
+[Collection("StripeSandbox")]
 public sealed class StripeSubscriptionChangeSandboxTests
 {
     /// <summary>Exercises paid, declined, and recovered test-mode subscription changes using a synthetic customer.</summary>
@@ -177,9 +178,6 @@ public sealed class StripeSubscriptionChangeSandboxTests
         }
     }
 
-    private static string RequiredSetting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value && value == value.Trim()
-        ? value : throw new InvalidOperationException($"The required sandbox setting {name} is missing or invalid.");
-
     private static async Task<IReadOnlyList<Event>> FindEventsAsync(EventService events, DateTime start, List<string> types,
         Func<IReadOnlyList<Event>, bool> found, CancellationToken cancellationToken)
     {
@@ -208,15 +206,4 @@ public sealed class StripeSubscriptionChangeSandboxTests
 
     private static bool HasKey(Event item, string expected) => string.Equals(item.Request?.IdempotencyKey, expected, StringComparison.Ordinal);
 
-    private static async Task<T> ProviderAsync<T>(Func<Task<T>> operation, string stage)
-    {
-        try
-        {
-            return await operation();
-        }
-        catch (Exception exception) when (exception is StripeException or HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
-        {
-            throw new InvalidOperationException($"Stripe sandbox test failed during {stage}; inspect the sandbox without exposing provider responses.");
-        }
-    }
 }
