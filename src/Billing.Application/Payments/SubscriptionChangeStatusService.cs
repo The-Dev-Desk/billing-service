@@ -8,19 +8,22 @@ public sealed class SubscriptionChangeStatusService
     private readonly CheckoutProposalService proposals;
     private readonly ICheckoutCompletionReader completions;
     private readonly ISubscriptionChangeStatusReader changes;
+    private readonly ISubscriptionChangeInvoiceEventReader events;
 
     /// <summary>Creates a change status query service.</summary>
     /// <param name="customers">The authorized journaled customer resolver.</param>
     /// <param name="proposals">The organization authority verifier.</param>
     /// <param name="completions">The recorded Checkout completion reader.</param>
     /// <param name="changes">The payer-scoped change reader.</param>
+    /// <param name="events">The verified invoice-event correlation reader.</param>
     public SubscriptionChangeStatusService(BillingCustomerAccess customers, CheckoutProposalService proposals,
-        ICheckoutCompletionReader completions, ISubscriptionChangeStatusReader changes)
+        ICheckoutCompletionReader completions, ISubscriptionChangeStatusReader changes, ISubscriptionChangeInvoiceEventReader events)
     {
         this.customers = customers ?? throw new ArgumentNullException(nameof(customers));
         this.proposals = proposals ?? throw new ArgumentNullException(nameof(proposals));
         this.completions = completions ?? throw new ArgumentNullException(nameof(completions));
         this.changes = changes ?? throw new ArgumentNullException(nameof(changes));
+        this.events = events ?? throw new ArgumentNullException(nameof(events));
     }
 
     /// <summary>Reads a payer-scoped change attempt for its recorded Checkout association.</summary>
@@ -34,9 +37,12 @@ public sealed class SubscriptionChangeStatusService
         CancellationToken cancellationToken)
     {
         var change = await FindAuthorizedAsync(accountId, sessionReference, operationId, accessToken, cancellationToken);
-        return change is null ? null : new SubscriptionChangeStatus(operationId, sessionReference, change.SubscriptionReference, change.ProposedItems,
+        if (change is null)
+            return null;
+        var observed = await events.CountAsync(accountId, operationId, change.CustomerReference, change.SubscriptionReference, cancellationToken);
+        return new SubscriptionChangeStatus(operationId, sessionReference, change.SubscriptionReference, change.ProposedItems,
             change.CreatedAt, change.SubmittedAt, change.Acknowledgement?.HasPendingUpdate, change.Acknowledgement?.PendingUpdateExpiresAt,
-            change.Acknowledgement?.PendingMarkerMatches);
+            change.Acknowledgement?.PendingMarkerMatches, observed);
     }
 
     /// <summary>Reads internal status data after validating the Checkout association and both organization allocations.</summary>

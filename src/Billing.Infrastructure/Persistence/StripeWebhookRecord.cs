@@ -18,6 +18,9 @@ internal sealed class StripeWebhookRecord
     /// <summary>Gets or sets the original verified payload, which can contain customer data.</summary>
     public string Payload { get; set; } = string.Empty;
 
+    /// <summary>Gets the database-derived Stripe request idempotency key, when present.</summary>
+    public string? RequestIdempotencyKey { get; private set; }
+
     /// <summary>Gets or sets the processing outcome, or null while the event is pending.</summary>
     public string? ProcessingState { get; set; }
 

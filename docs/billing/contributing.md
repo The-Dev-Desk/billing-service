@@ -579,10 +579,17 @@ false means an explicitly reported metadata object did not contain that marker
 or contained a different value. Null means the observation was unavailable or
 not applicable, including missing metadata and responses without
 a pending update. This response-time observation can be stale and is not proof
-of payment, application, or causation. It excludes Stripe price, customer, item, and
-invoice identifiers. It does not retrieve current Stripe state: the observation
-may be stale, and neither a recorded response nor a missing response establishes
-whether the change applied, generated an invoice, or was paid. No endpoint
+of payment, application, or causation. After all organization checks, the query
+also returns `observedInvoiceCreationEvents`: zero, one, or two, where two means
+at least two matching `invoice.created` events in the signed inbox. The match
+checks the exact change request key and the event's customer and subscription.
+It does not expose the request key or invoice identifier. Zero does not mean no
+invoice exists: event delivery can be missing or delayed, and the destination
+must be configured to send `invoice.created`. A positive count is not proof of
+payment, application, or entitlement and never releases the journal fence. The
+query does not retrieve current Stripe state. Its response excludes Stripe price,
+customer, item, and invoice identifiers. Neither a recorded response nor a missing
+response establishes whether the change applied or was paid. No endpoint
 currently creates these change records; this query is groundwork for the future
 workflow, not a way to submit or recover an operation.
 The same gate also enables
@@ -826,10 +833,7 @@ then publishes them and reports immutable digests in the job summary. If main
 moves during validation, dispatch again. A failure during publication may leave
 one image in the registry; a failed run is not an approved image pair. Review
 package access, retention, and current GitHub Container Registry charges before
-use. Required reviewers may be unavailable for private repositories on some
-GitHub plans; verify [environment protection availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
-before relying on this workflow. No registry or Azure deployment is performed
-by local tests.
+use. No registry or Azure deployment is performed by local tests.
 
 The backend follows Identity's Azure AD-authenticated remote-state pattern; use
 separate state and restricted access for each environment. Never commit backend

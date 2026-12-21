@@ -236,13 +236,12 @@ public sealed class SeatAssignmentStoreTests
         var session = $"cs_test_{Guid.NewGuid():N}";
         var eventReference = $"evt_{Guid.NewGuid():N}";
         context.BillingAccounts.Add(new BillingAccountRecord { Id = account, AuthorityOrganizationId = organization });
-        context.Set<StripeWebhookRecord>().Add(new StripeWebhookRecord
-        {
-            Reference = eventReference, EventType = "checkout.session.completed", Payload = "{}",
-            OccurredAt = DateTimeOffset.UtcNow, ReceivedAt = DateTimeOffset.UtcNow,
-            ProcessingState = "processed", ProcessedAt = DateTimeOffset.UtcNow
-        });
         await context.SaveChangesAsync();
+        var now = DateTimeOffset.UtcNow;
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO [StripeWebhookEvents] ([Reference], [EventType], [Payload], [OccurredAt], [ReceivedAt], [ProcessingState], [ProcessedAt], [AttemptCount])
+            VALUES ({eventReference}, {"checkout.session.completed"}, {"{}"}, {now}, {now}, {"processed"}, {now}, {0})
+            """);
         context.BillingOrganizations.Add(new BillingOrganizationRecord { BillingAccountId = account, OrganizationId = organization });
         context.Set<CheckoutCompletionRecord>().Add(new CheckoutCompletionRecord
         {

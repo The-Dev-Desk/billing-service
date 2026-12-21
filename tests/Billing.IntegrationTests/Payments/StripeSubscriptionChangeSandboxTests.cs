@@ -146,6 +146,15 @@ public sealed class StripeSubscriptionChangeSandboxTests
                     items.Any(item => IsSubscription(item, "customer.subscription.updated", original.Id) && HasKey(item, expectedKey)), token);
             Assert.True(paidEvents.Any(item => IsInvoice(item, "invoice.created", paidInvoice.Id) && HasKey(item, expectedKey)),
                 "The synthetic paid invoice creation event did not report the submission key.");
+            var paidCreatedMatches = paidEvents.Where(item => IsInvoice(item, "invoice.created", paidInvoice.Id) && HasKey(item, expectedKey)).ToArray();
+            Assert.True(paidCreatedMatches.Length == 1, "Expected one synthetic paid invoice-created event.");
+            var paidCreatedEvent = paidCreatedMatches[0];
+            var paidEventInvoice = Assert.IsType<Invoice>(paidCreatedEvent.Data.Object);
+            Assert.False(paidEventInvoice.Livemode);
+            Assert.True(SameValue(customer.Id, paidEventInvoice.CustomerId), "The paid invoice event customer did not match.");
+            Assert.True(paidEventInvoice.RawJsonElement is { ValueKind: JsonValueKind.Object });
+            Assert.True(SameValue(original.Id, StripeInvoiceReader.ReadSubscriptionReference(paidEventInvoice.RawJsonElement!.Value)),
+                "The paid invoice event subscription did not match.");
             Assert.True(paidEvents.Any(item => IsSubscription(item, "customer.subscription.updated", original.Id) && HasKey(item, expectedKey)),
                 "The synthetic subscription update event did not report the submission key.");
             var changed = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "changed subscription lookup");
@@ -243,6 +252,15 @@ public sealed class StripeSubscriptionChangeSandboxTests
                     items.Any(item => IsSubscription(item, "customer.subscription.pending_update_applied", original.Id)), token);
             Assert.True(recoveryEvents.Any(item => IsInvoice(item, "invoice.created", pendingInvoice.Id) && HasKey(item, pendingKey)),
                 "The synthetic pending invoice creation event did not report the submission key.");
+            var pendingCreatedMatches = recoveryEvents.Where(item => IsInvoice(item, "invoice.created", pendingInvoice.Id) && HasKey(item, pendingKey)).ToArray();
+            Assert.True(pendingCreatedMatches.Length == 1, "Expected one synthetic pending invoice-created event.");
+            var pendingCreatedEvent = pendingCreatedMatches[0];
+            var pendingEventInvoice = Assert.IsType<Invoice>(pendingCreatedEvent.Data.Object);
+            Assert.False(pendingEventInvoice.Livemode);
+            Assert.True(SameValue(customer.Id, pendingEventInvoice.CustomerId), "The pending invoice event customer did not match.");
+            Assert.True(pendingEventInvoice.RawJsonElement is { ValueKind: JsonValueKind.Object });
+            Assert.True(SameValue(original.Id, StripeInvoiceReader.ReadSubscriptionReference(pendingEventInvoice.RawJsonElement!.Value)),
+                "The pending invoice event subscription did not match.");
             Assert.True(recoveryEvents.Any(item => IsInvoice(item, "invoice.paid", pendingInvoice.Id)), "The synthetic invoice-paid event was not found.");
             Assert.True(recoveryEvents.Any(item => IsSubscription(item, "customer.subscription.pending_update_applied", original.Id)),
                 "The synthetic pending-update-applied event was not found.");

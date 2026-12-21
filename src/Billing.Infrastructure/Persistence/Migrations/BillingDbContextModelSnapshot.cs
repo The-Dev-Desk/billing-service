@@ -449,7 +449,16 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("ReceivedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("RequestIdempotencyKey")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasComputedColumnSql("CONVERT(nvarchar(255), JSON_VALUE(CASE WHEN ISJSON([Payload]) = 1 THEN [Payload] ELSE N'{}' END, '$.request.idempotency_key'))", true)
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.HasKey("Reference");
+
+                    b.HasIndex("EventType", "RequestIdempotencyKey");
 
                     b.HasIndex("ProcessingState", "NextAttemptAt", "ReceivedAt");
 

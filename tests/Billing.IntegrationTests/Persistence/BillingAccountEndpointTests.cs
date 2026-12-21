@@ -875,6 +875,53 @@ public sealed class BillingAccountEndpointTests
         Assert.Null(status.SubmittedAt);
         Assert.Null(status.ObservedPendingUpdate);
         Assert.Null(status.ObservedPendingMarkerMatches);
+        Assert.Equal(0, status.ObservedInvoiceCreationEvents);
+        var requestKey = StripeOperationHelpers.Request("subscription-change", account.Id, changeId).IdempotencyKey!;
+        var invoiceReference = $"in_{Guid.NewGuid():N}";
+        var matchingEvent = $"evt_{Guid.NewGuid():N}";
+        var badEvent = $"evt_{Guid.NewGuid():N}";
+        string EventPayload(string eventReference, string customerReference, string eventKey) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            id = eventReference, @object = "event", type = "invoice.created", livemode = false,
+            request = new { idempotency_key = eventKey },
+            data = new { @object = new { id = invoiceReference, @object = "invoice", customer = customerReference, livemode = false,
+                parent = new { type = "subscription_details", subscription_details = new { subscription } } } }
+        });
+        async Task RecordInvoiceEventAsync(string eventReference, string customerReference, string eventKey)
+        {
+            var inbox = new StripeWebhookInbox(fixture.CreateContextFactory());
+            await inbox.RecordAsync(new VerifiedProviderEvent(eventReference, "invoice.created", DateTimeOffset.UtcNow,
+                EventPayload(eventReference, customerReference, eventKey)), CancellationToken.None);
+        }
+        await RecordInvoiceEventAsync(matchingEvent, gateway.CustomerReference, requestKey);
+        await RecordInvoiceEventAsync($"evt_{Guid.NewGuid():N}", gateway.CustomerReference, requestKey.ToUpperInvariant());
+        using var correlated = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, correlated.StatusCode);
+        var correlatedStatus = await correlated.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
+        Assert.NotNull(correlatedStatus);
+        Assert.Equal(1, correlatedStatus.ObservedInvoiceCreationEvents);
+        var correlatedJson = await correlated.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(invoiceReference, correlatedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(requestKey, correlatedJson, StringComparison.Ordinal);
+        await RecordInvoiceEventAsync(badEvent, "cus_other", requestKey);
+        using var conflictingEventResponse = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.InternalServerError, conflictingEventResponse.StatusCode);
+        authorizer.DeniedOrganizations.Add(desiredOrganization);
+        using var deniedWithConflictingEvent = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, deniedWithConflictingEvent.StatusCode);
+        authorizer.DeniedOrganizations.Clear();
+        await using (var context = fixture.CreateContext())
+        {
+            var invalid = await context.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == badEvent);
+            context.Remove(invalid);
+            await context.SaveChangesAsync();
+        }
+        await RecordInvoiceEventAsync($"evt_{Guid.NewGuid():N}", gateway.CustomerReference, requestKey);
+        await RecordInvoiceEventAsync($"evt_{Guid.NewGuid():N}", gateway.CustomerReference, requestKey);
+        using var multiple = await client.GetAsync(url);
+        var multipleStatus = await multiple.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
+        Assert.NotNull(multipleStatus);
+        Assert.Equal(2, multipleStatus.ObservedInvoiceCreationEvents);
         subscriptionReader.ItemsPage = new SubscriptionItemPage([new("si_reports", "price_reports", 3, null, null)], null, false);
         using var baselineResponse = await client.GetAsync(comparisonUrl);
         Assert.Equal(HttpStatusCode.OK, baselineResponse.StatusCode);

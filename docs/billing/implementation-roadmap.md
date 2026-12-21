@@ -100,6 +100,11 @@ backward compatibility: the service has not been deployed.
   the exact persisted request. These are point-in-time checks, not a reservation.
   Reconciliation, recovery, a current allocation after a change, and a safe
   mutation endpoint remain incomplete.
+- The authorized change-status query can count up to two signed inbox
+  `invoice.created` events whose request key, customer, and subscription match
+  the journaled change. A SQL computed index also covers previously stored
+  events. The count is only receipt correlation: delivery may be missing, and
+  it does not prove payment or application, grant access, or release a fence.
 - Stripe's [pending-update documentation](https://docs.stripe.com/billing/subscriptions/pending-updates)
   describes updates that apply without an invoice, replacement or expiration of
   pending updates, and paused-subscription resumption that can apply an update

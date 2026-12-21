@@ -57,9 +57,12 @@ public sealed class BillingDbContext : DbContext
         events.Property(stripeEvent => stripeEvent.Reference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
         events.Property(stripeEvent => stripeEvent.EventType).HasMaxLength(255).IsRequired();
         events.Property(stripeEvent => stripeEvent.Payload).IsRequired();
+        events.Property(stripeEvent => stripeEvent.RequestIdempotencyKey).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2")
+            .HasComputedColumnSql("CONVERT(nvarchar(255), JSON_VALUE(CASE WHEN ISJSON([Payload]) = 1 THEN [Payload] ELSE N'{}' END, '$.request.idempotency_key'))", stored: true);
         events.Property(stripeEvent => stripeEvent.ProcessingState).HasMaxLength(16).IsUnicode(false);
         events.Property(stripeEvent => stripeEvent.LastFailureCategory).HasMaxLength(32).IsUnicode(false);
         events.HasIndex(stripeEvent => new { stripeEvent.ProcessingState, stripeEvent.NextAttemptAt, stripeEvent.ReceivedAt });
+        events.HasIndex(stripeEvent => new { stripeEvent.EventType, stripeEvent.RequestIdempotencyKey });
 
         var refunds = modelBuilder.Entity<RefundSnapshotRecord>();
         refunds.ToTable("RefundSnapshots", table => table.HasCheckConstraint("CK_RefundSnapshots_Amount", "[Amount] >= 0"));
