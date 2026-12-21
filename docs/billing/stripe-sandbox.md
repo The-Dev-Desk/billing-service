@@ -246,6 +246,8 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
 - On 2026-12-21, a newly created, paid one-item subscription's initial invoice
   contained a non-proration line with the matching subscription item and price,
   integer and decimal quantities, and the same period as the subscription item.
+  In the same test, the paid invoice for adding a second item contained one
+  proration line matching that item's price, quantity, and period end.
   Stripe [documents invoice line periods and pagination](https://docs.stripe.com/api/invoice-line-item/object);
   this single observation does not establish how to reconcile prorations,
   later changes, refunds, or multiple invoice pages.

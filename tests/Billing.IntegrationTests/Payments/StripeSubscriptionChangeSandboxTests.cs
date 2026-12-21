@@ -142,7 +142,19 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal(2, changed.Items.Data.Count);
             var firstItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal));
             Assert.Equal(1, firstItem.Quantity);
-            Assert.Equal(1, Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, secondPrice, StringComparison.Ordinal)).Quantity);
+            var secondItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, secondPrice, StringComparison.Ordinal));
+            Assert.Equal(1, secondItem.Quantity);
+            Assert.NotNull(paidInvoice.Lines);
+            Assert.False(paidInvoice.Lines.HasMore);
+            var addedLine = Assert.Single(paidInvoice.Lines.Data).RawJsonElement!.Value;
+            var addedDetails = addedLine.GetProperty("parent").GetProperty("subscription_item_details");
+            Assert.True(addedDetails.GetProperty("proration").GetBoolean());
+            Assert.True(SameValue(secondItem.Id, addedDetails.GetProperty("subscription_item").GetString()), "Added line did not match the subscription item.");
+            Assert.True(SameValue(secondPrice, addedLine.GetProperty("pricing").GetProperty("price_details").GetProperty("price").GetString()),
+                "Added line did not match the subscription price.");
+            Assert.Equal("1", addedLine.GetProperty("quantity_decimal").GetString());
+            Assert.Equal(secondItem.RawJsonElement!.Value.GetProperty("current_period_end").GetInt64(),
+                addedLine.GetProperty("period").GetProperty("end").GetInt64());
 
             var decline = await ProviderAsync(() => methods.AttachAsync("pm_card_chargeCustomerFail",
                 new PaymentMethodAttachOptions { Customer = customer.Id }, cancellationToken: token), "decline test method attachment");
