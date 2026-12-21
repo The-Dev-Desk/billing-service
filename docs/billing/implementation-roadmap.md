@@ -51,8 +51,9 @@ backward compatibility: the service has not been deployed.
   alerting remain incomplete.
 - The Development webhook worker emits bounded, identifier-free counters for
   committed processing, retry and failure outcomes, completed worker cycles,
-  and transient database failures. Export, alerts, backlog monitoring, and
-  production readiness remain outstanding.
+	and transient database failures. A restricted, manual SQL query reports the
+  inbox backlog separately from unsupported event types. Export, alerts,
+  automated backlog monitoring, and production readiness remain outstanding.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
 	competing writes; Identity membership is checked and its identifier recorded
