@@ -28,6 +28,10 @@ backward compatibility: the service has not been deployed.
 - An undeployed Terraform foundation describes a separate Billing database and an
   internal, billing-disabled Container App using shared Azure infrastructure.
   Mocked plan tests and CI do not establish that Azure resources exist or work.
+- A manually approved image-publication workflow builds, tests, and scans both
+  release images before publishing immutable digests. It does not configure or
+  deploy Azure, run migrations, or enable Billing; GitHub environment protection
+  and real workflow validation are still required.
 - Identity trust settings were copied to Billing's local User Secrets. Identity's
   Development settings leave tenant MFA enforcement off unless overridden;
   Billing requires recent MFA evidence. Do not weaken this check for testing.
@@ -39,8 +43,11 @@ backward compatibility: the service has not been deployed.
   sandbox had no Stripe v1 webhook endpoints or v2 event destinations when
   inspected; forwarding or a new destination is still needed for delivery.
 - A real Checkout payment and a complete portal lifecycle have not been
-  verified. Subscription changes, seat enforcement, and entitlement handling are
-  not implemented. Routes remain Development-only and test-mode-only.
+  verified. A provider-only sandbox test confirmed that creating a restricted
+  cancellation session leaves a synthetic subscription unchanged; it did not
+  exercise the hosted customer action or Billing authorization. Subscription
+  changes, seat enforcement, and entitlement handling are not implemented.
+  Routes remain Development-only and test-mode-only.
 - As an initial phase 6 hardening step, Identity's tenant and owner checks now
   share a 15-second deadline that also covers reading the response body. Tests
   cover stalled responses and caller cancellation. This does not resolve the
@@ -50,8 +57,10 @@ backward compatibility: the service has not been deployed.
   provider, worker, or end-to-end billing readiness; production monitoring and
   alerting remain incomplete.
 - The Development webhook worker emits bounded, identifier-free counters for
-  committed processing, retry, and failure outcomes. Export, alerts, backlog
-  monitoring, and production readiness remain outstanding.
+  committed processing, retry and failure outcomes, completed worker cycles,
+	and transient database failures. A restricted, manual SQL query reports the
+  inbox backlog separately from unsupported event types. Export, alerts,
+  automated backlog monitoring, and production readiness remain outstanding.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
   competing writes; Identity membership is checked on assignment. This is not

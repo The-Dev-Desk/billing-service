@@ -48,6 +48,7 @@ internal sealed class WebhookReconciliationWorker : BackgroundService
                 var checkoutResult = await checkouts.ProcessNextAsync(stoppingToken);
                 metrics.Record(WebhookProjection.Checkout, checkoutResult);
                 LogOutcome(checkoutResult, "checkout completion");
+                metrics.RecordCycle();
                 if ((refundResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
                     (disputeResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy) &&
                     (checkoutResult is WebhookEventProcessResult.Idle or WebhookEventProcessResult.Busy))
@@ -55,6 +56,7 @@ internal sealed class WebhookReconciliationWorker : BackgroundService
             }
             catch (DbException exception) when (exception.IsTransient && !stoppingToken.IsCancellationRequested)
             {
+                metrics.RecordDatabaseFailure();
                 logger.LogWarning("Webhook reconciliation encountered a transient database failure and will retry.");
                 await Task.Delay(PollInterval, stoppingToken);
             }

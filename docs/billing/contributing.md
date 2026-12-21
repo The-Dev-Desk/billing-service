@@ -322,6 +322,30 @@ is not an atomic guarantee for a later portal action. Entitlement changes,
 auditing, customer communications, and production-safe cancellation policy
 enforcement are not implemented. Do not use this flow for real customers.
 
+An opt-in sandbox integration test verifies that the Stripe gateway rejects a
+different customer, creates a cancellation deep link, and leaves the synthetic
+subscription active and unscheduled for cancellation when the link is not
+opened. It does not exercise Billing authorization, a hosted customer action,
+webhook delivery, or entitlement changes. The test creates a dedicated portal
+configuration and attempts to deactivate it and delete its synthetic customer
+even on failure. Stripe retains the inactive configuration and may retain test
+invoices or other artifacts. A customer or configuration creation or cleanup
+failure includes a random probe marker for locating the test resources; do not
+remove unrelated resources. Provider failures report a fixed, non-sensitive
+category rather than the provider response. Sandbox tests in this test process
+run serially; other processes can still use the sandbox concurrently.
+
+To run it in a dedicated sandbox, set `BILLING_STRIPE_SANDBOX_TESTS=true`,
+`BILLING_STRIPE_SANDBOX_KEY` to a full test secret key, and
+`BILLING_STRIPE_SANDBOX_PRICE_ONE` to a compatible recurring licensed test
+price through a trusted process-level method. Never put the key in shell
+history, source, logs, screenshots, or chat. Verify that the test passes
+rather than skips, and unset the variables afterward:
+
+```powershell
+dotnet test .\tests\Billing.IntegrationTests\Billing.IntegrationTests.csproj --filter "FullyQualifiedName~StripeCancellationPortalSandboxTests"
+```
+
 For read-only test-mode subscription queries, enable payer routes, configure a
 Stripe test key, and set `Billing:Subscriptions:Enabled=true`. An authorized
 payer owner can call `GET /v1/billing-accounts/{accountId}/subscriptions`.
@@ -671,10 +695,51 @@ and counter `billing.webhook.reconciliation.attempts`. Its only dimensions are
 polls, and contains no event, payer, or customer identifiers. A retry or failure
 is not a successful reconciliation. Counters are process-local and reset on
 restart; a process or collector failure can lose measurements. They are not a
-durable audit record, do not report the current backlog, and do not prove that
-the worker is running. No exporter, monitoring service, or alerts are configured
-here. A separately approved collector and alerting setup may incur costs and is
-still required before relying on these signals operationally.
+durable audit record and do not report the current backlog. The same meter also
+emits the tag-free counters `billing.webhook.reconciliation.cycles` after all
+three projections are polled and `billing.webhook.reconciliation.database_failures`
+when a transient SQL failure causes a retry. A collector can alert on missing
+cycle increments while the worker is expected to run, or on database failures;
+cycles can occur while queues are empty or locks are busy and do not prove that
+events are being reconciled. No exporter, monitoring service, or alerts are
+configured here. A separately approved collector and alerting setup may incur
+costs and is still required before relying on these signals operationally.
+
+For **development test data only**, an authorized database operator can inspect
+the current inbox backlog without selecting event identifiers or payloads. The
+`unhandled` row contains event types that the current worker intentionally does
+not process; its pending count is not a worker queue. `delayed` is a subset of
+pending records scheduled for a future retry. This point-in-time query is not an
+alert, does not prove webhook delivery, and requires restricted database access.
+
+```sql
+WITH [classifications] AS (
+	SELECT CASE
+		WHEN [EventType] COLLATE Latin1_General_100_BIN2 IN
+			('refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated') THEN 'refund'
+		WHEN [EventType] COLLATE Latin1_General_100_BIN2 IN
+			('charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed',
+			 'charge.dispute.funds_withdrawn', 'charge.dispute.funds_reinstated') THEN 'dispute'
+		WHEN [EventType] COLLATE Latin1_General_100_BIN2 IN
+			('checkout.session.completed', 'checkout.session.async_payment_succeeded',
+			 'checkout.session.async_payment_failed') THEN 'checkout'
+		ELSE 'unhandled'
+	END AS [Projection], [ProcessingState], [NextAttemptAt], [ReceivedAt]
+	FROM [StripeWebhookEvents]
+	WHERE [ProcessingState] IS NULL OR [ProcessingState] = 'failed'
+), [projections] AS (
+	SELECT [Projection] FROM (VALUES ('refund'), ('dispute'), ('checkout'), ('unhandled')) AS [names]([Projection])
+)
+SELECT [p].[Projection],
+	COUNT_BIG(CASE WHEN [c].[Projection] IS NOT NULL AND [c].[ProcessingState] IS NULL THEN 1 END) AS [Pending],
+	COUNT_BIG(CASE WHEN [c].[Projection] IS NOT NULL AND [c].[ProcessingState] IS NULL AND [c].[NextAttemptAt] > SYSUTCDATETIME() THEN 1 END) AS [Delayed],
+	COUNT_BIG(CASE WHEN [c].[ProcessingState] = 'failed' THEN 1 END) AS [Failed],
+	MIN(CASE WHEN [c].[ProcessingState] IS NULL THEN [c].[ReceivedAt] END) AS [OldestPendingAt]
+FROM [projections] AS [p]
+LEFT JOIN [classifications] AS [c] ON [c].[Projection] = [p].[Projection]
+GROUP BY [p].[Projection]
+ORDER BY [p].[Projection];
+```
 
 For **development test data only**, an authorized database operator can inspect
 failed records without selecting their sensitive payloads:
@@ -750,6 +815,23 @@ digest-pinned image. It runs in Production with account, webhook, and worker
 features explicitly disabled; `/health` is liveness only. No API database access,
 secrets, public API routing, alerts, or deployment automation are wired. This is
 not a functional Billing deployment or a production release.
+
+The manual **Publish development images** workflow can publish the API and
+migration images to GitHub Container Registry, but it does not deploy them or
+run a migration. Before dispatching it from the current `main` commit, configure
+the `development-image-publish` GitHub environment to restrict deployments to
+protected branches and require at least one reviewer who cannot self-approve.
+The workflow requires `PUBLISH` confirmation and successful latest main-branch
+CI, migration-image, and Terraform checks for that commit. It rebuilds both
+images, tests those exact images, scans for fixable high and critical issues,
+then publishes them and reports immutable digests in the job summary. If main
+moves during validation, dispatch again. A failure during publication may leave
+one image in the registry; a failed run is not an approved image pair. Review
+package access, retention, and current GitHub Container Registry charges before
+use. Required reviewers may be unavailable for private repositories on some
+GitHub plans; verify [environment protection availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+before relying on this workflow. No registry or Azure deployment is performed
+by local tests.
 
 The backend follows Identity's Azure AD-authenticated remote-state pattern; use
 separate state and restricted access for each environment. Never commit backend

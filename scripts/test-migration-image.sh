@@ -4,7 +4,12 @@ export MSYS_NO_PATHCONV=1
 
 # The script creates and removes only its own disposable Docker resources.
 suffix="${RANDOM}-${RANDOM}-$$"
-image="billing-migration-smoke:${suffix}"
+if (( $# > 1 )); then
+	echo "Usage: $0 [existing-image]" >&2
+	exit 2
+fi
+image="${1:-billing-migration-smoke:${suffix}}"
+owned_image=false
 network_id=""
 sql_id=""
 log_file="$(mktemp)"
@@ -12,12 +17,17 @@ log_file="$(mktemp)"
 cleanup() {
 	if [[ -n "$sql_id" ]]; then docker rm -f "$sql_id" >/dev/null; fi
 	if [[ -n "$network_id" ]]; then docker network rm "$network_id" >/dev/null; fi
-	docker image rm "$image" >/dev/null 2>&1 || true
+	if [[ "$owned_image" == true ]]; then docker image rm "$image" >/dev/null 2>&1 || true; fi
 	rm -f "$log_file"
 }
 trap cleanup EXIT
 
-docker build -f infra/Dockerfile.migrate -t "$image" .
+if (( $# == 0 )); then
+	owned_image=true
+	docker build -f infra/Dockerfile.migrate -t "$image" .
+else
+	docker image inspect "$image" >/dev/null
+fi
 
 uid="$(docker run --rm --entrypoint id "$image" -u)"
 if [[ ! "$uid" =~ ^[1-9][0-9]*$ ]]; then
