@@ -480,7 +480,9 @@ and DELETE are idempotent. The caller must currently own the payer and every
 organization in the original proposal, and those organizations must remain
 linked. PUT also asks Identity for an active tenant membership and requires the
 caller to have Identity's tenant user-read and membership-read permissions. The
-record includes the observed Identity membership ID; a later explicit PUT can
+request rechecks proposal authority and the same active membership before the
+write; an Identity outage returns 503, not an assignment. The record includes
+the observed Identity membership ID; a later explicit PUT can
 rebind the same user to a new membership. An unavailable or
 unauthorized proposal or member returns 404; the original proposal's seat limit
 returns 409 when full. Removing an assignment does not require the user to

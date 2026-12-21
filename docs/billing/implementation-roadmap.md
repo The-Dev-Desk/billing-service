@@ -66,6 +66,10 @@ backward compatibility: the service has not been deployed.
   an entitlement or paid capacity: payment, later Stripe changes, membership
   revocation, and cross-service authorization races remain unresolved. Do not
   use it for access decisions. Phase 3 remains incomplete.
+- Assignment checks payer and organization authority again and verifies the
+  same active Identity membership immediately before the SQL write. These are
+  separate point-in-time checks, not a reservation: authorization or membership
+  can still change before or after the write.
 - An owner can explicitly reconcile a bounded page of proposal assignments
   against Identity membership IDs. Identity errors do not cause deletion;
   authority is checked again before mutation, and SQL row versions fence

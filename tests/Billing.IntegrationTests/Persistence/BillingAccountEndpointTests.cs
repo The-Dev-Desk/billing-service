@@ -2298,12 +2298,38 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, inactive.StatusCode);
         Assert.Equal("no-store", inactive.Headers.CacheControl?.ToString());
         members.Allowed = true;
+        members.OnActiveMembershipLookup = () => authorizer.DeniedOrganizations.Add(target);
+        using var revokedDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, revokedDuringLookup.StatusCode);
+        authorizer.DeniedOrganizations.Clear();
+        members.OnActiveMembershipLookup = () => members.MembershipId = Guid.NewGuid();
+        using var replacedDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, replacedDuringLookup.StatusCode);
+        members.MembershipId = membershipId;
+        members.OnActiveMembershipLookup = () => members.Allowed = false;
+        using var removedDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, removedDuringLookup.StatusCode);
+        members.Allowed = true;
+        members.OnActiveMembershipLookup = () => members.ActiveMembershipLookupUnavailable = true;
+        using var unavailableDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailableDuringLookup.StatusCode);
+        members.ActiveMembershipLookupUnavailable = false;
+        members.OnActiveMembershipLookup = null;
+        members.MembershipId = membershipId;
+        await using (var context = fixture.CreateContext())
+            Assert.False(await context.Set<SeatAssignmentRecord>().AnyAsync(item => item.SessionReference == session));
         using var assign = await client.PutAsync($"{path}/{user:D}{query}", null);
         using var replay = await client.PutAsync($"{path}/{user:D}{query}", null);
         Assert.Equal(HttpStatusCode.NoContent, assign.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
         await using (var context = fixture.CreateContext())
             Assert.Equal(membershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
+        members.OnActiveMembershipLookup = () => members.MembershipId = Guid.NewGuid();
+        using var rejectedRebind = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, rejectedRebind.StatusCode);
+        await using (var context = fixture.CreateContext())
+            Assert.Equal(membershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
+        members.OnActiveMembershipLookup = null;
         members.MembershipId = Guid.NewGuid();
         using var rebind = await client.PutAsync($"{path}/{user:D}{query}", null);
         Assert.Equal(HttpStatusCode.NoContent, rebind.StatusCode);
@@ -2568,9 +2594,17 @@ public sealed class BillingAccountEndpointTests
         public Guid? MembershipId { get; set; }
         public Dictionary<Guid, Guid> ExistingMemberships { get; } = [];
         public bool MembershipLookupUnavailable { get; set; }
+        public bool ActiveMembershipLookupUnavailable { get; set; }
         public Action? OnMembershipLookup { get; set; }
-        public Task<Guid?> FindActiveMembershipIdAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken) =>
-            Task.FromResult(Allowed ? MembershipId ?? userId : (Guid?)null);
+        public Action? OnActiveMembershipLookup { get; set; }
+        public Task<Guid?> FindActiveMembershipIdAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken)
+        {
+            if (ActiveMembershipLookupUnavailable)
+                throw new HttpRequestException("Identity unavailable.");
+            var membershipId = Allowed ? MembershipId ?? userId : (Guid?)null;
+            OnActiveMembershipLookup?.Invoke();
+            return Task.FromResult(membershipId);
+        }
 
         public Task<IReadOnlyDictionary<Guid, Guid>> FindExistingMembershipIdsAsync(Guid organizationId, IReadOnlyList<Guid> userIds,
             string accessToken, CancellationToken cancellationToken)

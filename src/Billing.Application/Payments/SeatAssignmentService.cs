@@ -47,6 +47,11 @@ public sealed class SeatAssignmentService
         var membershipId = await members.FindActiveMembershipIdAsync(organizationId, userId, accessToken, cancellationToken);
         if (membershipId is null || membershipId == Guid.Empty)
             throw new BillingAccountAccessException();
+        if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
+            return null;
+        var currentMembershipId = await members.FindActiveMembershipIdAsync(organizationId, userId, accessToken, cancellationToken);
+        if (currentMembershipId != membershipId)
+            throw new BillingAccountAccessException();
         return await assignments.AssignAsync(accountId, sessionReference, organizationId, moduleCode, userId, membershipId.Value, cancellationToken);
     }
 
