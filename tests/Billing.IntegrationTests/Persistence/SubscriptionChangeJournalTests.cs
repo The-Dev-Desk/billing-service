@@ -243,6 +243,44 @@ public sealed class SubscriptionChangeJournalTests
         Assert.Equal(organization, Assert.Single(restored.Purchases).OrganizationId);
     }
 
+    /// <summary>Binds the preflight's exact resolved allocation and provider items to the canonical request.</summary>
+    [Fact]
+    public void PreparedPlan_BindsResolvedPricesAndProviderChanges()
+    {
+        var account = Guid.NewGuid();
+        var organization = Guid.NewGuid();
+        var purchase = new ModulePurchase(organization, "reports", 3);
+        var completion = new CheckoutCompletion("cs_test_1", "sub_test", new CheckoutProposal(Guid.NewGuid(), true, [purchase]),
+            DateTimeOffset.UtcNow, "unpaid");
+        var basis = new CheckoutComparisonBasis(completion, [new CheckoutLine("price_reports", 2)]);
+        var authorized = new AuthorizedSubscriptionChange(account, "cs_test_1", "cus_test", basis,
+            [new ResolvedSubscriptionChangeAllocation(purchase, "price_reports")], new Dictionary<string, long> { ["price_reports"] = 3 });
+        var page = new SubscriptionItemPage([new("si_reports", "price_reports", 2, null, null)], null, false);
+        var plan = new PreparedSubscriptionChange(authorized, page, [new("si_reports", null, 3, false)]);
+        var operation = Guid.NewGuid();
+
+        var request = SubscriptionChangeJournalRequest.Create(plan, operation);
+        Assert.Equal(account, request.Provider.AccountId);
+        Assert.Equal(operation, request.Provider.OperationId);
+        Assert.Equal("cus_test", request.Provider.CustomerReference);
+        Assert.Equal("sub_test", request.Provider.SubscriptionReference);
+        var savedPurchase = Assert.Single(request.Purchases);
+        Assert.Equal(purchase.OrganizationId, savedPurchase.OrganizationId);
+        Assert.Equal(purchase.ModuleCode, savedPurchase.ModuleCode);
+        Assert.Equal(purchase.Seats, savedPurchase.Seats);
+        Assert.Equal(new CheckoutLine("price_reports", 2), Assert.Single(request.BaselineLines));
+        Assert.Equal(new CheckoutLine("price_reports", 3), Assert.Single(request.DesiredLines));
+        Assert.Equal(plan.Changes, request.Provider.Items);
+        Assert.Throws<ArgumentException>(() => SubscriptionChangeJournalRequest.Create(plan with
+        {
+            Changes = [new SubscriptionChangeItem("si_reports", null, 4, false)]
+        }, operation));
+        Assert.Throws<ArgumentException>(() => SubscriptionChangeJournalRequest.Create(plan with
+        {
+            Page = page with { NextCursor = "si_more" }
+        }, operation));
+    }
+
     /// <summary>Retries an uncertain submission from its persisted request without releasing the subscription fence.</summary>
     [Fact]
     public async Task Coordinator_RetriesExactJournaledRequestAndRetainsFence()

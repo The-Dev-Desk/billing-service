@@ -54,8 +54,12 @@ backward compatibility: the service has not been deployed.
 - An unregistered submission coordinator now connects the canonical change
   request, durable lease, and provider adapter. A failed or uncertain provider
   call retains the fence; a recorded response is not proof of application or
-  payment. Authorization, current-state validation, reconciliation, recovery,
-  and a safe mutation endpoint remain incomplete.
+  payment. An unregistered orchestration layer checks payer and organization
+  authority, the original Checkout basis, current provider items, and prices
+  before a first submission; a retry reauthorizes the saved allocation and uses
+  the exact persisted request. These are point-in-time checks, not a reservation.
+  Reconciliation, recovery, a current allocation after a change, and a safe
+  mutation endpoint remain incomplete.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an
