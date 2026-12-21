@@ -576,6 +576,14 @@ an identical retry must restore its exact saved request and remains subject to
 the journal's lease and retry window. The coordinator does not authorize users,
 check that the provider basis is current, reconcile payment or application, or
 release the fence. It must not be exposed until those protections are implemented.
+A separate unregistered orchestration layer shares the preview's authorization
+and provider preflight for an initial submission, capturing each resolved price
+in the saved allocation. It reauthorizes the original and saved proposed
+organizations before an exact-request retry; a changed proposal conflicts.
+These checks do not reserve Identity authority or Stripe state. They still use
+the original Checkout as their basis and cannot support a subsequent change
+after provider quantities diverge. The layer has no public route, reconciliation,
+recovery, entitlement decision, or safe fence release.
 The existing preview uses a different proration
 policy and is not an exact quote for this submission. No endpoint invokes it.
 Stripe notes that a pending update can be applied without successful payment when

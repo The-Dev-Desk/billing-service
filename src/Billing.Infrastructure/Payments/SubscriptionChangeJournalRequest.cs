@@ -75,6 +75,23 @@ internal sealed class SubscriptionChangeJournalRequest
     /// <summary>Gets the complete deterministic journal data.</summary>
     internal string CanonicalData { get; }
 
+    /// <summary>Builds a journal request from an authorized, point-in-time provider plan.</summary>
+    /// <param name="plan">The authorized allocation and checked provider items.</param>
+    /// <param name="operationId">The stable operation identifier.</param>
+    /// <returns>The canonical request, which still requires fencing and reconciliation.</returns>
+    internal static SubscriptionChangeJournalRequest Create(PreparedSubscriptionChange plan, Guid operationId)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var authorized = plan.Authorized;
+        var provider = new StripeSubscriptionChangeSubmission(authorized.AccountId, operationId, authorized.CustomerReference,
+            authorized.Basis.Completion.SubscriptionReference, plan.Changes);
+        ValidatePage(plan.Page);
+        return new SubscriptionChangeJournalRequest(authorized.SessionReference, provider,
+            plan.Page.Items.Select(item => new BaselineItem(item.Reference, item.PriceReference, item.Quantity!.Value)),
+            authorized.Allocations.Select(item => new AllocationItem(item.Purchase.OrganizationId, item.Purchase.ModuleCode,
+                item.Purchase.Seats, item.PriceReference)));
+    }
+
     /// <summary>Builds a journal request from a validated provider basis and the current server catalog.</summary>
     /// <param name="sessionReference">The recorded Checkout session.</param>
     /// <param name="provider">The exact provider request.</param>
@@ -89,13 +106,18 @@ internal sealed class SubscriptionChangeJournalRequest
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(purchases);
         ArgumentNullException.ThrowIfNull(catalog);
-        if (items.NextCursor is not null || items.HasPendingUpdate != false || items.PendingUpdateExpiresAt is not null || items.Items is null ||
-            items.Items.Count is 0 or > 20 || items.Items.Any(item => item is null || item.Quantity is null))
-            throw new ArgumentException("A complete subscription page with no pending update and known quantities is required.", nameof(items));
+        ValidatePage(items);
         var draft = new CheckoutDraft(provider.AccountId, purchases);
         return new SubscriptionChangeJournalRequest(sessionReference, provider,
             items.Items.Select(item => new BaselineItem(item.Reference, item.PriceReference, item.Quantity!.Value)),
             draft.Items.Select(item => new AllocationItem(item.OrganizationId, item.ModuleCode, item.Seats, catalog.ResolvePrice(item.ModuleCode))));
+    }
+
+    private static void ValidatePage(SubscriptionItemPage page)
+    {
+        if (page.NextCursor is not null || page.HasPendingUpdate != false || page.PendingUpdateExpiresAt is not null || page.Items is null ||
+            page.Items.Count is 0 or > 20 || page.Items.Any(item => item is null || item.Quantity is null))
+            throw new ArgumentException("A complete subscription page with no pending update and known quantities is required.", nameof(page));
     }
 
     /// <summary>Restores an exact, supported journal request and checks its journal-row association.</summary>

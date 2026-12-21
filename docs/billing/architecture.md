@@ -47,8 +47,13 @@ The schema includes a fenced change-submission journal, but it has no mutation
 or reconciliation workflow and must not be used to submit changes. An
 unregistered coordinator can fence an exact provider request and record a
 response without resolving it. It does not authorize users or validate current
-provider state. An unregistered submission primitive binds an operation marker into canonical
-Stripe requests. The marker is mutable and
+provider state. A separate unregistered orchestration layer performs current payer
+and organization checks and point-in-time provider preflight for an initial
+submission, and reauthorizes the saved allocation before an exact-request retry.
+It does not reserve authority or provider state, reconcile outcomes, or release
+the fence. The original Checkout comparison is not a current allocation after a
+successful change. An unregistered submission primitive binds an operation marker
+into canonical Stripe requests. The marker is mutable and
 is not proof of application, causation, payment, or entitlement. A separately
 enabled, authorized read-only change-status endpoint can report journaled attempts;
 its stored response observations are not proof of application or payment, and no
