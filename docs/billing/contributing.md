@@ -191,8 +191,9 @@ them or using a different key conflicts and requires reconciliation. An
 uncertain Checkout provider call retains its lease and must not be treated as
 proof that no session exists.
 Completed session replays do not depend on revalidating current prices.
-Customer, Checkout, and payment-method session creation each have a 20-second
-Stripe request deadline. A timeout returns 503 when the caller has not canceled;
+Customer, Checkout, and payment-method session creation, Checkout status reads,
+and the replacement safety check each have a 20-second Stripe request deadline.
+A timeout returns 503 when the caller has not canceled;
 it does not establish whether Stripe created an object. For Checkout, preserve
 the original idempotency key and parameters and follow the journal's retry or
 reconciliation outcome rather than starting a different attempt.

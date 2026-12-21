@@ -79,16 +79,19 @@ public sealed class StripePaymentGatewayTests
         Assert.Contains("flow_data[after_completion][redirect][return_url]=https://app.example.test/billing", handler.Body);
     }
 
-    /// <summary>Bounds provider calls and response-body reads for each hosted-session creation path.</summary>
+    /// <summary>Bounds provider calls and response-body reads for hosted-session creation and Checkout reads.</summary>
     [Fact]
-    public async Task CreateHostedSessions_TimeoutIncludesResponseBody()
+    public async Task HostedSessionOperations_TimeoutIncludesResponseBody()
     {
         using var customer = new BlockingHandler();
         using var checkout = new BlockingBodyHandler();
         using var portal = new BlockingBodyHandler();
+        using var status = new BlockingBodyHandler();
+        using var replacement = new BlockingBodyHandler();
         var started = System.Diagnostics.Stopwatch.StartNew();
-        var operations = CreateBlockedOperations(customer, checkout, portal, CancellationToken.None);
-        await Task.WhenAll(customer.Started.Task, checkout.ReadStarted.Task, portal.ReadStarted.Task).WaitAsync(TimeSpan.FromSeconds(10));
+        var operations = CreateBlockedOperations(customer, checkout, portal, status, replacement, CancellationToken.None);
+        await Task.WhenAll(customer.Started.Task, checkout.ReadStarted.Task, portal.ReadStarted.Task, status.ReadStarted.Task,
+            replacement.ReadStarted.Task).WaitAsync(TimeSpan.FromSeconds(10));
 
         await Task.WhenAll(operations.Select(operation => Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation)))
             .WaitAsync(TimeSpan.FromSeconds(30));
@@ -96,16 +99,19 @@ public sealed class StripePaymentGatewayTests
         Assert.InRange(started.Elapsed, TimeSpan.FromSeconds(18), TimeSpan.FromSeconds(35));
     }
 
-    /// <summary>Propagates caller cancellation for each in-flight provider creation request.</summary>
+    /// <summary>Propagates caller cancellation for each in-flight provider request.</summary>
     [Fact]
-    public async Task CreateHostedSessions_PropagateCallerCancellation()
+    public async Task HostedSessionOperations_PropagateCallerCancellation()
     {
         using var customer = new BlockingHandler();
         using var checkout = new BlockingBodyHandler();
         using var portal = new BlockingBodyHandler();
+        using var status = new BlockingBodyHandler();
+        using var replacement = new BlockingBodyHandler();
         using var cancellation = new CancellationTokenSource();
-        var operations = CreateBlockedOperations(customer, checkout, portal, cancellation.Token);
-        await Task.WhenAll(customer.Started.Task, checkout.ReadStarted.Task, portal.ReadStarted.Task).WaitAsync(TimeSpan.FromSeconds(10));
+        var operations = CreateBlockedOperations(customer, checkout, portal, status, replacement, cancellation.Token);
+        await Task.WhenAll(customer.Started.Task, checkout.ReadStarted.Task, portal.ReadStarted.Task, status.ReadStarted.Task,
+            replacement.ReadStarted.Task).WaitAsync(TimeSpan.FromSeconds(10));
 
         cancellation.Cancel();
 
@@ -710,7 +716,7 @@ public sealed class StripePaymentGatewayTests
     }
 
     private static Task[] CreateBlockedOperations(HttpMessageHandler customer, HttpMessageHandler checkout, HttpMessageHandler portal,
-        CancellationToken cancellationToken)
+        HttpMessageHandler status, HttpMessageHandler replacement, CancellationToken cancellationToken)
     {
         var accountId = Guid.NewGuid();
         var operationId = Guid.NewGuid();
@@ -720,7 +726,9 @@ public sealed class StripePaymentGatewayTests
         [
             Gateway(customer).CreateCustomerAsync(accountId, operationId, cancellationToken),
             Gateway(checkout).CreateCheckoutAsync(request, cancellationToken),
-            Gateway(portal).CreatePortalAsync(accountId, operationId, "cus_test_1", "bpc_test_1", returnUrl, cancellationToken)
+            Gateway(portal).CreatePortalAsync(accountId, operationId, "cus_test_1", "bpc_test_1", returnUrl, cancellationToken),
+            CheckoutStatusSource(status).GetAsync("cs_test_1", "cus_test_1", cancellationToken),
+            ReplacementValidator(replacement).EnsureReplaceableAsync("cs_test_1", "cus_test_1", cancellationToken)
         ];
     }
 
@@ -752,6 +760,12 @@ public sealed class StripePaymentGatewayTests
     {
         var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
         return new StripeCheckoutStatusSource(new StripeClient("sk_test_not_a_real_key", httpClient: http));
+    }
+
+    private static StripeCheckoutReplacementValidator ReplacementValidator(HttpMessageHandler handler)
+    {
+        var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
+        return new StripeCheckoutReplacementValidator(new StripeClient("sk_test_not_a_real_key", httpClient: http));
     }
 
     private static StripeCheckoutPriceValidator CheckoutPriceValidator(HttpMessageHandler handler)
