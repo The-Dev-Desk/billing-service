@@ -32,7 +32,12 @@ item page, without deriving organization allocations or payment. A separate paym
 endpoint uses the payer's completed, matching customer association and a Stripe
 payment-method update deep link. A separately enabled test-mode cancellation
 deep link affects an entire owned subscription, not an individual organization
-or module. Subscription changes and seat management are not available.
+or module. Subscription changes and enforceable seat management are not available.
+An independently enabled Development-only assignment experiment records users
+against the original Checkout proposal, including unpaid sessions. Its original
+capacity limit and point-in-time Identity membership checks do not establish
+current paid capacity, continuing membership, or entitlement. No access decision
+may rely on these records.
 An opt-in test-mode invoice preview can estimate a proposed multi-item change
 when current price totals still match the recorded Checkout and Stripe explicitly
 reports no pending update; it does not apply
@@ -62,9 +67,10 @@ fetching current test-mode Stripe state and recording associations or snapshots.
 and other unsupported event types remain unprocessed in the inbox; snapshots do not establish entitlements or a complete
 payment ledger. The Checkout association includes a potentially stale session
 payment-status observation, not an entitlement or proof of ongoing payment.
-The initial EF Core migration creates the payer/organization mappings, inbox,
-refund and dispute snapshots, Checkout completion associations, and external-operation journal in a separate SQL database. These pieces alone do not
-provide billing or paid entitlements.
+EF Core migrations create the payer/organization mappings, inbox,
+refund and dispute snapshots, Checkout completion associations, proposal
+assignments, and external-operation journal in a separate SQL database. These
+pieces alone do not provide billing or paid entitlements.
 
 For development, a payer has an authority organization. Its owner may link a
 second organization only if that same user also owns the second organization.

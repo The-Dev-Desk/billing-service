@@ -47,6 +47,8 @@ internal static class BillingAccountEndpoints
             });
         builder.Services.AddSingleton<IOrganizationBillingAuthorizer>(services =>
             new IdentityOrganizationBillingAuthorizer(new Uri(services.GetRequiredService<IConfiguration>()["Billing:Identity:Origin"]!)));
+        builder.Services.AddSingleton<IOrganizationMemberVerifier>(services =>
+            new IdentityOrganizationBillingAuthorizer(new Uri(services.GetRequiredService<IConfiguration>()["Billing:Identity:Origin"]!)));
         builder.Services.AddScoped<IBillingAccountStore, BillingAccountStore>();
         builder.Services.AddScoped<BillingAccountService>();
         builder.Services.AddSingleton<RequireStrongAuthenticationFilter>();
@@ -63,6 +65,8 @@ internal static class BillingAccountEndpoints
                 throw new InvalidOperationException("Checkout validation requires the development billing account endpoints.");
             if (app.Configuration.GetValue<bool>("Billing:Checkout:Enabled"))
                 throw new InvalidOperationException("Checkout requires the development billing account endpoints.");
+            if (app.Configuration.GetValue<bool>("Billing:SeatAssignments:Enabled"))
+                throw new InvalidOperationException("Seat assignments require the development billing account endpoints.");
             if (app.Configuration.GetValue<bool>("Billing:ChangePreviews:Enabled"))
                 throw new InvalidOperationException("Subscription change previews require the development billing account endpoints.");
             if (app.Configuration.GetValue<bool>("Billing:ChangeQueries:Enabled"))
@@ -108,6 +112,7 @@ internal static class BillingAccountEndpoints
         routes.MapPost("/{accountId:guid}/organizations", LinkAsync).WithMetadata(new RequestSizeLimitAttribute(16384));
         routes.MapGet("/{accountId:guid}/organizations", ListOrganizationsAsync);
         routes.MapDevelopmentCheckout(app);
+        routes.MapDevelopmentSeatAssignments(app);
         routes.MapDevelopmentPaymentMethodPortal(app);
         routes.MapDevelopmentSubscriptions(app);
         routes.MapDevelopmentInvoices(app);

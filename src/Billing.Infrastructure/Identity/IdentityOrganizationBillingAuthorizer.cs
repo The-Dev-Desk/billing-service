@@ -7,7 +7,7 @@ namespace Billing.Infrastructure.Identity;
 
 /// <summary>Consults Identity for current organization ownership and tenant access.</summary>
 /// <remarks>Identity must enforce its tenant MFA policy. This does not authorize a shared billing account.</remarks>
-public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBillingAuthorizer, IDisposable
+public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBillingAuthorizer, IOrganizationMemberVerifier, IDisposable
 {
     private const int MaximumResponseBytes = 16384;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -55,8 +55,7 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     {
         if (organizationId == Guid.Empty)
             throw new ArgumentException("An organization identifier is required.", nameof(organizationId));
-        if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 16384 || accessToken.Any(char.IsWhiteSpace) || accessToken.Any(char.IsControl))
-            throw new ArgumentException("A valid bearer token is required.", nameof(accessToken));
+        ValidateToken(accessToken);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(requestTimeout);
@@ -72,9 +71,36 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
         if (!RequireSuccessOrDeny(ownerResponse))
             return false;
 
-        if (ownerResponse.Content.Headers.ContentLength > MaximumResponseBytes)
-            throw new InvalidDataException("Identity returned an oversized organization response.");
-        await using var stream = await ownerResponse.Content.ReadAsStreamAsync(cancellationToken);
+        var organization = await ReadAsync<CurrentOrganization>(ownerResponse, cancellationToken);
+        if (organization.Id != organizationId || string.IsNullOrWhiteSpace(organization.Role))
+            throw new InvalidDataException("Identity returned an invalid organization response.");
+        return string.Equals(organization.Role, "Owner", StringComparison.Ordinal);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> IsActiveMemberAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken)
+    {
+        if (organizationId == Guid.Empty || userId == Guid.Empty)
+            throw new ArgumentException("Organization and user identifiers are required.");
+        ValidateToken(accessToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(requestTimeout);
+        using var request = Request($"v1/users/{userId:D}", accessToken);
+        request.Headers.Add("X-Tenant-Id", organizationId.ToString("D"));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (!RequireSuccessOrDeny(response))
+            return false;
+        var user = await ReadAsync<TenantUser>(response, timeout.Token);
+        if (user.Id != userId || user.Status is not ("active" or "disabled") || user.Version is null or < 0)
+            throw new InvalidDataException("Identity returned an invalid tenant user response.");
+        return user.Status == "active";
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken) where T : class
+    {
+        if (response.Content.Headers.ContentLength > MaximumResponseBytes)
+            throw new InvalidDataException("Identity returned an oversized response.");
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var buffer = new byte[MaximumResponseBytes + 1];
         var length = 0;
         while (length < buffer.Length)
@@ -85,15 +111,26 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
             length += read;
         }
         if (length > MaximumResponseBytes)
-            throw new InvalidDataException("Identity returned an oversized organization response.");
-        var organization = JsonSerializer.Deserialize<CurrentOrganization>(buffer.AsSpan(0, length), JsonOptions);
-        if (organization is null || organization.Id != organizationId || string.IsNullOrWhiteSpace(organization.Role))
-            throw new InvalidDataException("Identity returned an invalid organization response.");
-        return string.Equals(organization.Role, "Owner", StringComparison.Ordinal);
+            throw new InvalidDataException("Identity returned an oversized response.");
+        try
+        {
+            return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), JsonOptions)
+                ?? throw new InvalidDataException("Identity returned an invalid response.");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("Identity returned an invalid response.");
+        }
     }
 
     /// <summary>Disposes the owned HTTP client and handler.</summary>
     public void Dispose() => client.Dispose();
+
+    private static void ValidateToken(string accessToken)
+    {
+        if (string.IsNullOrWhiteSpace(accessToken) || accessToken.Length > 16384 || accessToken.Any(char.IsWhiteSpace) || accessToken.Any(char.IsControl))
+            throw new ArgumentException("A valid bearer token is required.", nameof(accessToken));
+    }
 
     private static HttpRequestMessage Request(string path, string accessToken)
     {
@@ -112,4 +149,5 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     }
 
     private sealed record CurrentOrganization(Guid Id, string? Role);
+    private sealed record TenantUser(Guid Id, string? Status, long? Version);
 }
