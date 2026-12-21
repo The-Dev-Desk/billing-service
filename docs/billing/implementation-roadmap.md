@@ -16,15 +16,18 @@ backward compatibility: the service has not been deployed.
 | 1. Foundation | Complete | Reviewed Stripe overlap and the simplification changes; the solution build, 306 unit tests, 168 integration tests, strict documentation build, and EF model check passed. |
 | 2. Sandbox lifecycle | In progress | Verify signed webhook delivery and processing, authorized Checkout and payment-method updates, and cancellation in Stripe test mode. |
 | 3. Seats and access | Not complete | Define and implement organization/module seat assignments, Identity membership synchronization, and enforceable access; evaluate Stripe Entitlements. |
-| 4. Subscription changes | Not complete | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. |
+| 4. Subscription changes | In progress | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. Sandbox provider observations are recorded in the [sandbox guide](stripe-sandbox.md); the Billing mutation remains unimplemented. |
 | 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
 | 6. Release hardening | In progress | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. Customer and hosted-session creation and Checkout reads have bounded Stripe request deadlines; the remaining hardening is outstanding. |
-| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. |
+| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. A migration image is smoke-tested against disposable SQL; an approved deployment workflow and actual Azure validation remain outstanding. |
 
 ## Current state and next steps
 
 - The Stripe test prices and the configured payment-method portal were checked
   against the sandbox. A separate local database has the clean initial migration.
+- An undeployed Terraform foundation describes a separate Billing database and an
+  internal, billing-disabled Container App using shared Azure infrastructure.
+  Mocked plan tests and CI do not establish that Azure resources exist or work.
 - Identity trust settings were copied to Billing's local User Secrets. Identity's
   Development settings leave tenant MFA enforcement off unless overridden;
   Billing requires recent MFA evidence. Do not weaken this check for testing.
@@ -38,6 +41,10 @@ backward compatibility: the service has not been deployed.
 - A real Checkout payment and a complete portal lifecycle have not been
   verified. Subscription changes, seat enforcement, and entitlement handling are
   not implemented. Routes remain Development-only and test-mode-only.
+- As an initial phase 6 hardening step, Identity's tenant and owner checks now
+  share a 15-second deadline that also covers reading the response body. Tests
+  cover stalled responses and caller cancellation. This does not resolve the
+  cross-service authorization and revocation races.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an
@@ -47,9 +54,9 @@ backward compatibility: the service has not been deployed.
   deployment environments. Database migration is a separately approved workflow.
   Treat those files as patterns, not proof that Billing infrastructure is deployed.
 - [Pull request #3](https://github.com/The-Dev-Desk/billing-service/pull/3)
-  proposes a container CI build and smoke test. The image was built locally, and
-  its exact CI script passed both normal and negative checks. Terraform, Azure
-  deployment, and the rest of phase 7 remain incomplete.
+	proposes a container CI build and smoke test. Its corrected workflow passed on
+  GitHub; the exact CI script also passed local normal and negative checks.
+  Terraform, Azure deployment, and the rest of phase 7 remain incomplete.
 
 ## Delivery and cost guardrails
 

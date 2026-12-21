@@ -45,6 +45,20 @@ The initial migration is a clean baseline for a fresh development database; it
 does not upgrade databases created with the earlier undeployed migration history.
 Do not clear existing data to make a migration succeed.
 
+`infra/Dockerfile.migrate` builds a separate, non-root EF migration bundle, as
+in Identity. From the repository root, `bash scripts/test-migration-image.sh`
+builds the image and verifies it against a disposable Docker SQL Server. The
+test requires Docker, Bash, and OpenSSL; it does not connect to Azure or an
+existing database. CI runs the same test. The image requires
+`BILLING_MIGRATIONS_CONNECTION` at runtime and does not embed credentials.
+
+The image is an artifact, not a deployment workflow. Before using it against a
+real environment, establish and approve the immutable image, target database,
+least-privilege migration identity, backup and restore plan, network access, and
+separate protected migration workflow. Do not pass connection strings as
+command-line arguments or store them in the image. No production migration is
+automated or authorized by this smoke test.
+
 ## Local sandbox secrets
 
 For a step-by-step Stripe sandbox, test-price, and local webhook-forwarding
@@ -654,6 +668,43 @@ Use .NET user secrets or environment variables for local connection strings
 and signing secrets; never commit them. Configure a trusted TLS edge and
 appropriate CORS before connecting a separate browser application. No CORS
 policy is enabled by default.
+
+## Azure foundation
+
+`infra/terraform` contains an undeployed foundation for a separate Billing SQL
+database and an internal Container App. It expects an existing, appropriately
+secured SQL server, Container Apps environment, and registry. The server may be
+shared with Identity, but the Billing database must be separate. Review the
+server's Entra-only authentication, private networking, backups, registry access,
+and the environment's logging before using it. The registry ID and login server
+must identify the same registry, configured for registry-level RBAC.
+
+The API uses a dedicated managed identity with registry-scoped `AcrPull` and a
+digest-pinned image. It runs in Production with account, webhook, and worker
+features explicitly disabled; `/health` is liveness only. No database access,
+secrets, migrations, public API routing, alerts, or deployment automation are
+wired. This is not a functional Billing deployment or a production release.
+
+The backend follows Identity's Azure AD-authenticated remote-state pattern; use
+separate state and restricted access for each environment. Never commit backend
+configuration, state, variable files, credentials, or customer data. Applying
+the configuration can incur Azure SQL, Container Apps, registry, networking, and
+monitoring charges, including for shared resources. Review current prices and
+obtain explicit approval before provisioning. `prevent_destroy` protects the
+database while its resource configuration remains present, but is not a backup.
+
+Validate locally without authenticating to Azure or provisioning resources:
+
+```powershell
+terraform -chdir=infra\terraform fmt -check -recursive
+terraform -chdir=infra\terraform init -backend=false -input=false -lockfile=readonly
+terraform -chdir=infra\terraform validate
+terraform -chdir=infra\terraform test
+```
+
+The Terraform tests use mocked providers and do not verify Azure permissions,
+network reachability, image availability, database recovery, or a real deployment.
+The separate CI workflow runs the same checks without Azure credentials.
 
 ## Documentation site
 
