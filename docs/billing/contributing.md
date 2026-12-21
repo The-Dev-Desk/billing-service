@@ -751,6 +751,20 @@ features explicitly disabled; `/health` is liveness only. No database access,
 secrets, migrations, public API routing, alerts, or deployment automation are
 wired. This is not a functional Billing deployment or a production release.
 
+The manual **Publish development images** workflow can publish the API and
+migration images to GitHub Container Registry, but it does not deploy them or
+run a migration. Before dispatching it from the current `main` commit, configure
+the `development-image-publish` GitHub environment to restrict deployments to
+protected branches and require at least one reviewer who cannot self-approve.
+The workflow requires `PUBLISH` confirmation and successful latest main-branch
+CI, migration-image, and Terraform checks for that commit. It rebuilds both
+images, tests those exact images, scans for fixable high and critical issues,
+then publishes them and reports immutable digests in the job summary. If main
+moves during validation, dispatch again. A failure during publication may leave
+one image in the registry; a failed run is not an approved image pair. Review
+package access, retention, and current GitHub Container Registry charges before
+use. No registry or Azure deployment is performed by local tests.
+
 The backend follows Identity's Azure AD-authenticated remote-state pattern; use
 separate state and restricted access for each environment. Never commit backend
 configuration, state, variable files, credentials, or customer data. Applying
