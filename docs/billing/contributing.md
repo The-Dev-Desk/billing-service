@@ -86,6 +86,15 @@ Development environment. They are for test data only and are omitted from
 OpenAPI while the contracts are evolving. Checkout can create Stripe test-mode
 subscriptions, but the service does not process payments or activate entitlements.
 
+For a database connectivity probe, set `Billing:DatabaseHealth:Enabled=true`
+and configure `ConnectionStrings:Billing` from a secure local source. The
+unauthenticated `GET /health/database` returns `Healthy` (200) or `Unhealthy`
+(503) without connection details; use it only on a trusted development network.
+The probe has a four-second timeout and is disabled by default. It checks SQL
+connectivity only, not migrations, permissions for every operation, Stripe,
+Identity, webhook processing, or billing readiness. `/health` remains a separate
+process liveness check and does not depend on SQL.
+
 To enable payer routes, configure a dedicated migrated Billing database via
 `ConnectionStrings:Billing`, set `Billing:Accounts:Enabled=true`, and provide:
 

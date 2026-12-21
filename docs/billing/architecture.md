@@ -7,6 +7,9 @@ projects, plus unit and integration test projects. The API exposes a process
 liveness endpoint and Development-only OpenAPI. Optional payer association,
 test-mode Checkout, payment-method portal, subscription, invoice, payment-intent, refund, and dispute queries, and
 webhook ingestion routes require SQL and are disabled by default. Liveness does not establish readiness.
+An optional Development-only database connectivity probe is separate from
+liveness; it does not check schema, Stripe, Identity, webhook processing, or
+the ability to complete a billing workflow.
 
 The domain can represent a draft purchase of seats for modules in multiple
 organizations. The Stripe adapter can create customers and hosted Checkout and
