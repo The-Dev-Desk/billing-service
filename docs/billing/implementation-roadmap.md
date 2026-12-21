@@ -81,6 +81,12 @@ backward compatibility: the service has not been deployed.
   the exact persisted request. These are point-in-time checks, not a reservation.
   Reconciliation, recovery, a current allocation after a change, and a safe
   mutation endpoint remain incomplete.
+- Stripe's [pending-update documentation](https://docs.stripe.com/billing/subscriptions/pending-updates)
+  describes updates that apply without an invoice, replacement or expiration of
+  pending updates, and paused-subscription resumption that can apply an update
+  without successful payment. A returned subscription, a pending-update marker,
+  or a single latest-invoice observation must not be treated as conclusive
+  application and payment evidence for an allocation.
 - The invoice preview and planned submission now use Stripe's `always_invoice`
   proration behavior. An isolated sandbox test confirmed the preview does not
   itself modify the subscription or latest invoice. The estimate is not a
