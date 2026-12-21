@@ -56,7 +56,7 @@ fi
 export BILLING_MIGRATIONS_CONNECTION="Server=sql,1433;Database=BillingMigrationSmoke;User Id=sa;Password=${MSSQL_SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;Connect Timeout=10"
 docker run --rm --network "$network_id" -e BILLING_MIGRATIONS_CONNECTION "$image"
 
-query="SET NOCOUNT ON; IF OBJECT_ID(N'dbo.BillingAccounts', N'U') IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId = N'20261221030804_InitialBilling') THROW 50000, 'Expected Billing migration was not applied.', 1; SELECT COUNT(*) FROM dbo.__EFMigrationsHistory;"
+query="SET NOCOUNT ON; IF OBJECT_ID(N'dbo.BillingAccounts', N'U') IS NULL OR OBJECT_ID(N'dbo.StripeWebhookRecoveryAudits', N'U') IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId = N'20261221030804_InitialBilling') OR NOT EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId = N'20261221095309_AddWebhookRecoveryAudit') THROW 50000, 'Expected Billing migrations were not applied.', 1; SELECT COUNT(*) FROM dbo.__EFMigrationsHistory;"
 count_before="$(docker exec -e SQLCMDPASSWORD "$sql_id" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -h -1 -W -d BillingMigrationSmoke -Q "$query" | tr -d '[:space:]')"
 docker run --rm --network "$network_id" -e BILLING_MIGRATIONS_CONNECTION "$image"
 count_after="$(docker exec -e SQLCMDPASSWORD "$sql_id" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -h -1 -W -d BillingMigrationSmoke -Q "$query" | tr -d '[:space:]')"
@@ -64,4 +64,4 @@ if [[ ! "$count_before" =~ ^[1-9][0-9]*$ || "$count_before" != "$count_after" ]]
 	echo "Migration history was missing or changed on an identical retry." >&2
 	exit 1
 fi
-echo "Migration bundle applied the initial schema and safely reran."
+echo "Migration bundle applied the expected schema and safely reran."

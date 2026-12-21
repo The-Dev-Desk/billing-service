@@ -61,6 +61,22 @@ public sealed class BillingDbContext : DbContext
         events.Property(stripeEvent => stripeEvent.LastFailureCategory).HasMaxLength(32).IsUnicode(false);
         events.HasIndex(stripeEvent => new { stripeEvent.ProcessingState, stripeEvent.NextAttemptAt, stripeEvent.ReceivedAt });
 
+        var recoveries = modelBuilder.Entity<StripeWebhookRecoveryAuditRecord>();
+        recoveries.ToTable("StripeWebhookRecoveryAudits", table =>
+        {
+            table.HasCheckConstraint("CK_StripeWebhookRecoveryAudits_PreviousAttemptCount", "[PreviousAttemptCount] >= 0");
+            table.HasCheckConstraint("CK_StripeWebhookRecoveryAudits_Reason", "LEN(LTRIM(RTRIM([Reason]))) > 0");
+        });
+        recoveries.HasKey(recovery => recovery.Id);
+        recoveries.Property(recovery => recovery.EventReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2").IsRequired();
+        recoveries.Property(recovery => recovery.EventType).HasMaxLength(255).IsRequired();
+        recoveries.Property(recovery => recovery.Projection).HasMaxLength(16).IsUnicode(false).IsRequired();
+        recoveries.Property(recovery => recovery.PreviousFailureCategory).HasMaxLength(32).IsUnicode(false);
+        recoveries.Property(recovery => recovery.Reason).HasMaxLength(256).IsRequired();
+        recoveries.Property(recovery => recovery.OriginalLogin).HasMaxLength(128).IsRequired();
+        recoveries.Property(recovery => recovery.DatabasePrincipal).HasMaxLength(128).IsRequired();
+        recoveries.HasIndex(recovery => new { recovery.EventReference, recovery.RecoveredAt });
+
         var refunds = modelBuilder.Entity<RefundSnapshotRecord>();
         refunds.ToTable("RefundSnapshots", table => table.HasCheckConstraint("CK_RefundSnapshots_Amount", "[Amount] >= 0"));
         refunds.HasKey(refund => refund.Reference);
