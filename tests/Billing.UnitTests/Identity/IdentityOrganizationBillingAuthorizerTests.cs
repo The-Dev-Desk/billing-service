@@ -218,6 +218,32 @@ public sealed class IdentityOrganizationBillingAuthorizerTests
         Assert.Equal(organizationId.ToString("D"), request.Tenant);
     }
 
+    /// <summary>Accepts a complete empty page as evidence that the queried memberships are absent.</summary>
+    [Fact]
+    public async Task FindExistingMemberships_AcceptsEmptyPage()
+    {
+        using var handler = new RecordingHandler(Response(HttpStatusCode.OK, "{\"items\":[],\"nextCursor\":null}"));
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler);
+
+        var result = await authorizer.FindExistingMembershipIdsAsync(Guid.NewGuid(), [Guid.NewGuid()], "test.access.token", CancellationToken.None);
+        Assert.Empty(result);
+    }
+
+    /// <summary>Propagates cancellation instead of interpreting an incomplete response as an empty page.</summary>
+    [Fact]
+    public async Task FindExistingMemberships_CancelsWhileReadingResponse()
+    {
+        using var stream = new BlockingStream();
+        using var handler = new RecordingHandler(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) });
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler, TimeSpan.FromSeconds(10));
+        using var cancellation = new CancellationTokenSource();
+
+        var lookup = authorizer.FindExistingMembershipIdsAsync(Guid.NewGuid(), [Guid.NewGuid()], "test.access.token", cancellation.Token);
+        await stream.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lookup);
+    }
+
     /// <summary>Rejects empty, oversized, duplicate, or empty user IDs without sending a request.</summary>
     [Fact]
     public async Task FindExistingMemberships_RejectsInvalidBatches()
