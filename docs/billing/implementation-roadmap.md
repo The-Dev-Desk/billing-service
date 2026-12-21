@@ -32,8 +32,9 @@ backward compatibility: the service has not been deployed.
   a signed test Checkout event reached the inbox and the worker scheduled a
   retry because the CLI fixture had no Billing Checkout association. This is
   not successful reconciliation of an authorized Checkout. The temporary host
-  and forwarder were stopped, and their signing secret was not persisted. A
-  Stripe v1 endpoint was not found; a v2 destination was not ruled out.
+	and forwarder were stopped, and their signing secret was not persisted. The
+  sandbox had no Stripe v1 webhook endpoints or v2 event destinations when
+  inspected; forwarding or a new destination is still needed for delivery.
 - A real Checkout payment and a complete portal lifecycle have not been
   verified. Subscription changes, seat enforcement, and entitlement handling are
   not implemented. Routes remain Development-only and test-mode-only.
