@@ -37,6 +37,7 @@ internal static class CheckoutEndpoints
         builder.Services.AddSingleton<ICheckoutStatusSource, StripeCheckoutStatusSource>();
         builder.Services.AddSingleton<ISubscriptionReader, StripeSubscriptionReader>();
         builder.Services.AddSingleton<IInvoiceReader, StripeInvoiceReader>();
+        builder.Services.AddSingleton<ISubscriptionChangeInvoiceSource, StripeSubscriptionChangeInvoiceSource>();
         builder.Services.AddSingleton<IInvoicePaymentReader, StripeInvoicePaymentReader>();
         builder.Services.AddSingleton<ISubscriptionChangePreviewSource, StripeSubscriptionChangePreviewSource>();
         builder.Services.AddSingleton<IPaymentIntentReader, StripePaymentIntentReader>();

@@ -13,6 +13,8 @@ namespace Billing.Application.Payments;
 /// <param name="ObservedPendingUpdateExpiresAt">The reported expiration in that response, if any.</param>
 /// <param name="ObservedPendingMarkerMatches">Whether reported pending-update metadata contained this operation's marker, or null if unknown or not applicable.</param>
 /// <param name="ObservedInvoiceCreationEvents">The count of matching stored invoice-created events, capped at two; zero does not prove no invoice exists.</param>
+/// <param name="Invoice">The current provider invoice when exactly one matching event was stored; null does not prove no invoice exists.</param>
 public sealed record SubscriptionChangeStatus(Guid OperationId, string SessionReference, string SubscriptionReference,
     IReadOnlyList<ModulePurchase> ProposedItems, DateTimeOffset CreatedAt, DateTimeOffset? SubmittedAt,
-    bool? ObservedPendingUpdate, DateTimeOffset? ObservedPendingUpdateExpiresAt, bool? ObservedPendingMarkerMatches, int ObservedInvoiceCreationEvents);
+    bool? ObservedPendingUpdate, DateTimeOffset? ObservedPendingUpdateExpiresAt, bool? ObservedPendingMarkerMatches, int ObservedInvoiceCreationEvents,
+    SubscriptionChangeInvoice? Invoice);

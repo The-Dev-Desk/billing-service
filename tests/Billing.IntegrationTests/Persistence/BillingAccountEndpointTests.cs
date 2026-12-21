@@ -797,8 +797,10 @@ public sealed class BillingAccountEndpointTests
         var gateway = new TestGateway { CheckoutPrefix = $"cs_test_{Guid.NewGuid():N}_" };
         var subscription = $"sub_{Guid.NewGuid():N}";
         var subscriptionReader = new TestSubscriptionReader { SubscriptionReference = subscription };
+        var changeInvoice = new TestSubscriptionChangeInvoiceSource();
         var settings = new Dictionary<string, string?> { ["Billing:ChangeQueries:Enabled"] = "true" };
-        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, overrides: settings, subscriptionReader: subscriptionReader);
+        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, overrides: settings,
+            subscriptionReader: subscriptionReader, changeInvoiceSource: changeInvoice);
         using var client = Client(factory);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
         using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
@@ -876,6 +878,8 @@ public sealed class BillingAccountEndpointTests
         Assert.Null(status.ObservedPendingUpdate);
         Assert.Null(status.ObservedPendingMarkerMatches);
         Assert.Equal(0, status.ObservedInvoiceCreationEvents);
+        Assert.Null(status.Invoice);
+        Assert.Equal(0, changeInvoice.Calls);
         var requestKey = StripeOperationHelpers.Request("subscription-change", account.Id, changeId).IdempotencyKey!;
         var invoiceReference = $"in_{Guid.NewGuid():N}";
         var matchingEvent = $"evt_{Guid.NewGuid():N}";
@@ -900,15 +904,53 @@ public sealed class BillingAccountEndpointTests
         var correlatedStatus = await correlated.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
         Assert.NotNull(correlatedStatus);
         Assert.Equal(1, correlatedStatus.ObservedInvoiceCreationEvents);
+        Assert.NotNull(correlatedStatus.Invoice);
+        Assert.Equal("open", correlatedStatus.Invoice.Status);
+        Assert.Equal(new Uri("https://invoice.stripe.com/test"), correlatedStatus.Invoice.HostedUrl);
+        Assert.Equal(1, changeInvoice.Calls);
+        Assert.Equal(invoiceReference, changeInvoice.InvoiceReference);
+        Assert.Equal(gateway.CustomerReference, changeInvoice.CustomerReference);
+        Assert.Equal(subscription, changeInvoice.SubscriptionReference);
         var correlatedJson = await correlated.Content.ReadAsStringAsync();
         Assert.DoesNotContain(invoiceReference, correlatedJson, StringComparison.Ordinal);
         Assert.DoesNotContain(requestKey, correlatedJson, StringComparison.Ordinal);
+        authorizer.DeniedOrganizations.Add(desiredOrganization);
+        using var deniedWithValidEvent = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, deniedWithValidEvent.StatusCode);
+        Assert.Equal(1, changeInvoice.Calls);
+        authorizer.DeniedOrganizations.Clear();
+        changeInvoice.OnRead = () =>
+        {
+            authorizer.DeniedOrganizations.Add(desiredOrganization);
+            return Task.CompletedTask;
+        };
+        using var revokedDuringProviderRead = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, revokedDuringProviderRead.StatusCode);
+        Assert.Equal(2, changeInvoice.Calls);
+        authorizer.DeniedOrganizations.Clear();
+        var concurrentEvent = $"evt_{Guid.NewGuid():N}";
+        changeInvoice.OnRead = () => RecordInvoiceEventAsync(concurrentEvent, gateway.CustomerReference, requestKey);
+        using var ambiguousDuringProviderRead = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, ambiguousDuringProviderRead.StatusCode);
+        var ambiguousStatus = await ambiguousDuringProviderRead.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
+        Assert.NotNull(ambiguousStatus);
+        Assert.Equal(2, ambiguousStatus.ObservedInvoiceCreationEvents);
+        Assert.Null(ambiguousStatus.Invoice);
+        Assert.Equal(3, changeInvoice.Calls);
+        changeInvoice.OnRead = null;
+        await using (var context = fixture.CreateContext())
+        {
+            var concurrent = await context.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == concurrentEvent);
+            context.Remove(concurrent);
+            await context.SaveChangesAsync();
+        }
         await RecordInvoiceEventAsync(badEvent, "cus_other", requestKey);
         using var conflictingEventResponse = await client.GetAsync(url);
         Assert.Equal(HttpStatusCode.InternalServerError, conflictingEventResponse.StatusCode);
         authorizer.DeniedOrganizations.Add(desiredOrganization);
         using var deniedWithConflictingEvent = await client.GetAsync(url);
         Assert.Equal(HttpStatusCode.NotFound, deniedWithConflictingEvent.StatusCode);
+        Assert.Equal(3, changeInvoice.Calls);
         authorizer.DeniedOrganizations.Clear();
         await using (var context = fixture.CreateContext())
         {
@@ -922,6 +964,8 @@ public sealed class BillingAccountEndpointTests
         var multipleStatus = await multiple.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
         Assert.NotNull(multipleStatus);
         Assert.Equal(2, multipleStatus.ObservedInvoiceCreationEvents);
+        Assert.Null(multipleStatus.Invoice);
+        Assert.Equal(3, changeInvoice.Calls);
         subscriptionReader.ItemsPage = new SubscriptionItemPage([new("si_reports", "price_reports", 3, null, null)], null, false);
         using var baselineResponse = await client.GetAsync(comparisonUrl);
         Assert.Equal(HttpStatusCode.OK, baselineResponse.StatusCode);
@@ -2343,7 +2387,8 @@ public sealed class BillingAccountEndpointTests
         bool checkoutEnabled = false, IPaymentGateway? gateway = null, string stripeKey = "sk_test_fake",
         IReadOnlyDictionary<string, string?>? overrides = null, ISubscriptionReader? subscriptionReader = null,
         IInvoiceReader? invoiceReader = null, ICheckoutStatusSource? checkoutStatusSource = null, ICheckoutPriceValidator? priceValidator = null,
-        ISubscriptionCancellationGateway? cancellationGateway = null, IPaymentIntentReader? paymentIntentReader = null) =>
+        ISubscriptionCancellationGateway? cancellationGateway = null, IPaymentIntentReader? paymentIntentReader = null,
+        ISubscriptionChangeInvoiceSource? changeInvoiceSource = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
@@ -2388,6 +2433,11 @@ public sealed class BillingAccountEndpointTests
                 {
                     services.RemoveAll<IInvoiceReader>();
                     services.AddSingleton(invoiceReader);
+                }
+                if (changeInvoiceSource is not null)
+                {
+                    services.RemoveAll<ISubscriptionChangeInvoiceSource>();
+                    services.AddSingleton(changeInvoiceSource);
                 }
                 if (paymentIntentReader is not null)
                 {
@@ -2619,6 +2669,27 @@ public sealed class BillingAccountEndpointTests
             if (BlockItemReads)
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return ItemsPage;
+        }
+    }
+
+    private sealed class TestSubscriptionChangeInvoiceSource : ISubscriptionChangeInvoiceSource
+    {
+        public int Calls { get; private set; }
+        public string? CustomerReference { get; private set; }
+        public string? SubscriptionReference { get; private set; }
+        public string? InvoiceReference { get; private set; }
+        public Func<Task>? OnRead { get; set; }
+
+        public async Task<SubscriptionChangeInvoice> GetAsync(string customerReference, string subscriptionReference, string invoiceReference,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            CustomerReference = customerReference;
+            SubscriptionReference = subscriptionReference;
+            InvoiceReference = invoiceReference;
+            if (OnRead is not null)
+                await OnRead();
+            return new SubscriptionChangeInvoice("open", new Uri("https://invoice.stripe.com/test"));
         }
     }
 

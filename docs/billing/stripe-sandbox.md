@@ -256,6 +256,10 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
   Stripe [documents invoice line periods and pagination](https://docs.stripe.com/api/invoice-line-item/object);
   this single observation does not establish how to reconcile prorations,
   later changes, refunds, or multiple invoice pages.
+- In a further synthetic run, the current-invoice reader returned a hosted
+  HTTPS page for the declined change's open invoice and withheld the page
+  after that invoice was paid. This is a point-in-time Stripe observation,
+  not proof that the corresponding allocation was applied or authorized.
 
 These observations do not prove that a later operation was authorized, paid,
 or caused by Billing. Metadata is mutable and provider state can change. They

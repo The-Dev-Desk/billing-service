@@ -583,15 +583,25 @@ of payment, application, or causation. After all organization checks, the query
 also returns `observedInvoiceCreationEvents`: zero, one, or two, where two means
 at least two matching `invoice.created` events in the signed inbox. The match
 checks the exact change request key and the event's customer and subscription.
-It does not expose the request key or invoice identifier. Zero does not mean no
+It does not expose the request key or invoice identifier as separate fields. Zero does not mean no
 invoice exists: event delivery can be missing or delayed, and the destination
 must be configured to send `invoice.created`. A positive count is not proof of
-payment, application, or entitlement and never releases the journal fence. The
-query does not retrieve current Stripe state. Its response excludes Stripe price,
-customer, item, and invoice identifiers. Neither a recorded response nor a missing
+payment, application, or entitlement and never releases the journal fence. If
+exactly one event matches, the query retrieves that invoice from Stripe, checks
+its customer and subscription, and returns `invoice.status` and, for an open
+invoice only, `invoice.hostedUrl` when Stripe supplies one. Multiple matching
+events or no delivered event produce a null invoice observation rather than
+choosing an invoice. The query checks payer and organization authority and
+event uniqueness again after the Stripe request. These checks are not atomic;
+Stripe or Identity state can change immediately afterward. An open invoice or
+hosted page does not prove a pending update will apply. Treat the URL as sensitive,
+do not log or cache it, and let Stripe handle any payment. Invoice retrieval uses
+a 20-second deadline and requires the Stripe key to allow invoice reads. The
+response does not contain a separate Stripe price, customer, item, or invoice ID;
+the hosted URL itself is sensitive. Neither a recorded response nor a missing
 response establishes whether the change applied or was paid. No endpoint
-currently creates these change records; this query is groundwork for the future
-workflow, not a way to submit or recover an operation.
+currently creates these change records; the query does not submit or resolve an
+operation or release its fence.
 The same gate also enables
 `GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/changes/{operationId}/quantity-comparison`.
 After the same authorization checks, this reads the current test-mode Stripe

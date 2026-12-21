@@ -104,7 +104,10 @@ backward compatibility: the service has not been deployed.
   `invoice.created` events whose request key, customer, and subscription match
   the journaled change. A SQL computed index also covers previously stored
   events. The count is only receipt correlation: delivery may be missing, and
-  it does not prove payment or application, grant access, or release a fence.
+	it does not prove payment or application, grant access, or release a fence.
+  If exactly one event matches, the authorized status reads the owned invoice
+  from Stripe and may return its sensitive hosted URL while it is open. The
+  observation is not a guarantee of application or successful recovery.
 - Stripe's [pending-update documentation](https://docs.stripe.com/billing/subscriptions/pending-updates)
   describes updates that apply without an invoice, replacement or expiration of
   pending updates, and paused-subscription resumption that can apply an update

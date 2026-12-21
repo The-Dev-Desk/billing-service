@@ -202,6 +202,12 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal("open", pendingInvoice.Status);
             Assert.True(pendingInvoice.AmountDue > 0 && pendingInvoice.AttemptCount > 0 &&
                 string.Equals(customer.Id, pendingInvoice.CustomerId, StringComparison.Ordinal));
+            var changeInvoiceSource = new StripeSubscriptionChangeInvoiceSource(client);
+            var openObservation = await ProviderAsync(() => changeInvoiceSource.GetAsync(customer.Id, original.Id, pendingInvoice.Id, token),
+                "open correlated invoice observation");
+            Assert.Equal("open", openObservation.Status);
+            Assert.NotNull(openObservation.HostedUrl);
+            Assert.Equal(Uri.UriSchemeHttps, openObservation.HostedUrl.Scheme);
             var beforePayment = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "pending subscription lookup");
             Assert.Equal(1, Assert.Single(beforePayment.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
 
@@ -212,6 +218,10 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.False(recoveredInvoice.Livemode);
             Assert.Equal("paid", recoveredInvoice.Status);
             Assert.True(string.Equals(customer.Id, recoveredInvoice.CustomerId, StringComparison.Ordinal));
+            var paidObservation = await ProviderAsync(() => changeInvoiceSource.GetAsync(customer.Id, original.Id, recoveredInvoice.Id, token),
+                "paid correlated invoice observation");
+            Assert.Equal("paid", paidObservation.Status);
+            Assert.Null(paidObservation.HostedUrl);
             var recovered = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "recovered subscription lookup");
             Assert.False(recovered.Livemode);
             Assert.True(string.Equals(customer.Id, recovered.CustomerId, StringComparison.Ordinal));

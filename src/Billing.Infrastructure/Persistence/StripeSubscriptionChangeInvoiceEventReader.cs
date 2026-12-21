@@ -17,7 +17,7 @@ public sealed class StripeSubscriptionChangeInvoiceEventReader : ISubscriptionCh
         this.contexts = contexts ?? throw new ArgumentNullException(nameof(contexts));
 
     /// <inheritdoc />
-    public async Task<int> CountAsync(Guid accountId, Guid operationId, string customerReference, string subscriptionReference,
+    public async Task<IReadOnlyList<string>> FindAsync(Guid accountId, Guid operationId, string customerReference, string subscriptionReference,
         CancellationToken cancellationToken)
     {
         StripeOperationHelpers.ValidateIdentifiers(accountId, operationId);
@@ -29,9 +29,10 @@ public sealed class StripeSubscriptionChangeInvoiceEventReader : ISubscriptionCh
         var events = await context.Set<StripeWebhookRecord>().AsNoTracking()
             .Where(item => item.EventType == "invoice.created" && item.RequestIdempotencyKey == key)
             .OrderBy(item => item.Reference).Take(2).ToListAsync(cancellationToken);
+        var invoices = new List<string>(events.Count);
         foreach (var record in events)
         {
-            _ = WebhookReconciliation.ReadObjectReference(record, "invoice", "invoice.",
+            var reference = WebhookReconciliation.ReadObjectReference(record, "invoice", "invoice.",
                 reference => reference is not null && InvoiceQueryService.IsValidCursor(reference));
             using var document = JsonDocument.Parse(record.Payload);
             var root = document.RootElement;
@@ -44,7 +45,8 @@ public sealed class StripeSubscriptionChangeInvoiceEventReader : ISubscriptionCh
                 !eventRequest.TryGetProperty("idempotency_key", out var eventKey) || eventKey.ValueKind != JsonValueKind.String ||
                 !string.Equals(eventKey.GetString(), key, StringComparison.Ordinal) || record.EventType != "invoice.created")
                 throw new InvalidDataException("A stored invoice-created event conflicts with the journaled subscription change.");
+            invoices.Add(reference);
         }
-        return events.Count;
+        return invoices;
     }
 }
