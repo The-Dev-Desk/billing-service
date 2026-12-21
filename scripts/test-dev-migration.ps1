@@ -94,12 +94,14 @@ function Test-Scenario($name, [bool]$shouldSucceed, [int]$expectedStarts, [scrip
 	$global:parameters.TrustedJobSha256 = Get-Hash $global:job
 	if ($global:hashOverride) { $global:parameters.TrustedJobSha256 = $global:hashOverride }
 	$succeeded = $false
+	$global:lastError = $null
+	$scenarioParameters = $global:parameters
 	try {
-		& (Join-Path $global:root 'infra\run-dev-migration.ps1') @script:parameters | Out-Null
+		& (Join-Path (Join-Path $global:root 'infra') 'run-dev-migration.ps1') @scenarioParameters | Out-Null
 		$succeeded = $true
-	} catch { $errorMessage = $_.Exception.Message }
+	} catch { $global:lastError = $_.Exception.Message }
 	if ($succeeded -ne $shouldSucceed -or $global:starts -ne $expectedStarts) {
-		throw "Scenario '$name' failed: succeeded=$succeeded starts=$global:starts error=$errorMessage"
+		throw "Scenario '$name' failed: succeeded=$succeeded starts=$global:starts error=$global:lastError"
 	}
 	Write-Output "PASS $name"
 }
@@ -116,6 +118,7 @@ Test-Scenario 'environment lacks reviewers' $false 0 { $global:environment = '{"
 Test-Scenario 'invalid reviewer entry' $false 0 { $global:environment = '{"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{}}]}]}' }
 Test-Scenario 'malformed environment response' $false 0 { $global:environment = 'test-secret-invalid-json' }
 if ($global:lastError -like '*test-secret-invalid-json*') { throw 'Response content leaked in an error.' }
+if ($global:lastError -cne 'GitHub returned an invalid environment response.') { throw 'The malformed environment response did not produce the expected generic error.' }
 Test-Scenario 'approval missing' $false 0 { $global:approvals = '[]' }
 Test-Scenario 'approval rejected' $false 0 { $global:approvals = '[{"state":"rejected","user":{"id":42,"login":"reviewer"},"environments":[{"id":99,"name":"development-migration"}]}]' }
 Test-Scenario 'unlisted approver' $false 0 { $global:approvals = '[{"state":"approved","user":{"id":43,"login":"other"},"environments":[{"id":99,"name":"development-migration"}]}]' }
