@@ -38,6 +38,7 @@ public sealed class StripeSubscriptionChangeSandboxTests
         var methods = new PaymentMethodService(client);
         var subscriptions = new SubscriptionService(client);
         var invoices = new InvoiceService(client);
+        var events = new EventService(client);
         var submitter = new StripeSubscriptionChangeSubmitter(client);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var token = timeout.Token;
@@ -83,6 +84,7 @@ public sealed class StripeSubscriptionChangeSandboxTests
             var accountId = Guid.NewGuid();
             var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
                 [new SubscriptionChangeItem(null, secondPrice, 1, false)]);
+            var eventStart = original.Created;
             var preview = await ProviderAsync(() => new StripeSubscriptionChangePreviewSource(client, TimeProvider.System)
                 .PreviewAsync(customer.Id, original.Id, paidRequest.Items, token), "change invoice preview");
             Assert.Equal(original.Id, preview.SubscriptionReference);
@@ -101,6 +103,14 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal("paid", paidInvoice.Status);
             Assert.Equal(paidInvoice.Currency, preview.Currency);
             Assert.True(paidInvoice.AmountPaid > 0 && string.Equals(customer.Id, paidInvoice.CustomerId, StringComparison.Ordinal));
+            var expectedKey = StripeOperationHelpers.Request("subscription-change", accountId, paidRequest.OperationId).IdempotencyKey;
+            var paidEvents = await FindEventsAsync(events, eventStart, ["invoice.created", "customer.subscription.updated"],
+                items => items.Any(item => IsInvoice(item, "invoice.created", paidInvoice.Id) && HasKey(item, expectedKey)) &&
+                    items.Any(item => IsSubscription(item, "customer.subscription.updated", original.Id) && HasKey(item, expectedKey)), token);
+            Assert.True(paidEvents.Any(item => IsInvoice(item, "invoice.created", paidInvoice.Id) && HasKey(item, expectedKey)),
+                "The synthetic paid invoice creation event did not report the submission key.");
+            Assert.True(paidEvents.Any(item => IsSubscription(item, "customer.subscription.updated", original.Id) && HasKey(item, expectedKey)),
+                "The synthetic subscription update event did not report the submission key.");
             var changed = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "changed subscription lookup");
             Assert.Equal(2, changed.Items.Data.Count);
             var firstItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal));
@@ -144,6 +154,17 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal(2, Assert.Single(recovered.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
             Assert.True(recovered.Metadata.TryGetValue(StripeSubscriptionChangeSubmission.OperationMarkerKey, out var marker) &&
                 string.Equals(pendingRequest.OperationMarker, marker, StringComparison.Ordinal));
+            var pendingKey = StripeOperationHelpers.Request("subscription-change", accountId, pendingRequest.OperationId).IdempotencyKey;
+            var recoveryEvents = await FindEventsAsync(events, eventStart,
+                ["invoice.created", "invoice.paid", "customer.subscription.pending_update_applied"],
+                items => items.Any(item => IsInvoice(item, "invoice.created", pendingInvoice.Id) && HasKey(item, pendingKey)) &&
+                    items.Any(item => IsInvoice(item, "invoice.paid", pendingInvoice.Id)) &&
+                    items.Any(item => IsSubscription(item, "customer.subscription.pending_update_applied", original.Id)), token);
+            Assert.True(recoveryEvents.Any(item => IsInvoice(item, "invoice.created", pendingInvoice.Id) && HasKey(item, pendingKey)),
+                "The synthetic pending invoice creation event did not report the submission key.");
+            Assert.True(recoveryEvents.Any(item => IsInvoice(item, "invoice.paid", pendingInvoice.Id)), "The synthetic invoice-paid event was not found.");
+            Assert.True(recoveryEvents.Any(item => IsSubscription(item, "customer.subscription.pending_update_applied", original.Id)),
+                "The synthetic pending-update-applied event was not found.");
         }
         finally
         {
@@ -158,6 +179,34 @@ public sealed class StripeSubscriptionChangeSandboxTests
 
     private static string RequiredSetting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value && value == value.Trim()
         ? value : throw new InvalidOperationException($"The required sandbox setting {name} is missing or invalid.");
+
+    private static async Task<IReadOnlyList<Event>> FindEventsAsync(EventService events, DateTime start, List<string> types,
+        Func<IReadOnlyList<Event>, bool> found, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<Event> result = [];
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var page = await ProviderAsync(() => events.ListAsync(new EventListOptions
+            {
+                Created = new DateRangeOptions { GreaterThanOrEqual = start }, Types = types, Limit = 100
+            }, cancellationToken: cancellationToken), "sandbox event lookup");
+            Assert.False(page.HasMore, "The bounded sandbox event page was incomplete.");
+            result = page.Data;
+            if (found(result))
+                break;
+            if (attempt < 9)
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+        return result;
+    }
+
+    private static bool IsInvoice(Event item, string type, string reference) => !item.Livemode && item.Type == type &&
+        item.Data.Object is Invoice invoice && string.Equals(invoice.Id, reference, StringComparison.Ordinal);
+
+    private static bool IsSubscription(Event item, string type, string reference) => !item.Livemode && item.Type == type &&
+        item.Data.Object is Subscription subscription && string.Equals(subscription.Id, reference, StringComparison.Ordinal);
+
+    private static bool HasKey(Event item, string expected) => string.Equals(item.Request?.IdempotencyKey, expected, StringComparison.Ordinal);
 
     private static async Task<T> ProviderAsync<T>(Func<Task<T>> operation, string stage)
     {
