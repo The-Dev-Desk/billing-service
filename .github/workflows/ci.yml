@@ -21,3 +21,54 @@ jobs:
       - run: dotnet restore Billing.slnx
       - run: dotnet build Billing.slnx --configuration Release --no-restore
       - run: dotnet test Billing.slnx --configuration Release --no-build --no-restore
+
+  container:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - name: Build container image
+        run: docker build --file src/Billing.Api/Dockerfile --tag billing-api:ci .
+      - name: Verify container startup and production defaults
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="$(docker run --detach --publish 127.0.0.1::8080 --env ASPNETCORE_ENVIRONMENT=Production billing-api:ci)"
+          cleanup() {
+            result=$?
+            trap - EXIT
+            if [ "$result" -ne 0 ]; then
+              docker logs "$container" >&2 || echo 'Unable to retrieve container logs.' >&2
+            fi
+            if ! docker rm --force "$container" >/dev/null; then
+              echo 'Unable to remove the test container.' >&2
+              exit 1
+            fi
+            exit "$result"
+          }
+          trap cleanup EXIT
+          mapping="$(docker port "$container" 8080/tcp)"
+          if [[ ! "$mapping" =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
+            echo 'Unexpected container port mapping.' >&2
+            exit 1
+          fi
+          port="${mapping##*:}"
+          base="http://127.0.0.1:${port}"
+          health="$(curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 1 --retry-max-time 40 --output /dev/null --write-out '%{http_code}' "$base/health")"
+          if [ "$health" != 200 ]; then
+            echo "Health endpoint returned HTTP $health, not 200." >&2
+            exit 1
+          fi
+          for path in /openapi/v1.json /v1/billing-accounts/00000000-0000-0000-0000-000000000001; do
+            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$base$path")"
+            if [ "$status" != 404 ]; then
+              echo "Development-only route $path returned HTTP $status, not 404." >&2
+              exit 1
+            fi
+          done
+          uid="$(docker exec "$container" id -u)"
+          if [[ ! "$uid" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'The container is not running as a non-root user.' >&2
+            exit 1
+          fi

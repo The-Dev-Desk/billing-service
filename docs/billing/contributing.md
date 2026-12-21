@@ -32,6 +32,12 @@ Install the .NET 10 SDK and run `dotnet build .\Billing.slnx` and
 Docker with Linux containers; they start a disposable SQL Server. See the root
 README for startup. The default API does not connect to SQL or Stripe.
 
+CI also builds the API's Dockerfile and starts an isolated container in
+Production configuration. It checks liveness, verifies Development-only
+OpenAPI and billing routes are unavailable, and confirms the process runs as a
+non-root user. This smoke check does not connect to Stripe or SQL, establish
+readiness, publish an image, or deploy Azure resources.
+
 The migrations are in `src/Billing.Infrastructure/Persistence/Migrations`.
 For EF migration commands, install a compatible `dotnet-ef` tool and set the
 `BILLING_MIGRATIONS_CONNECTION` environment variable from a secure local
