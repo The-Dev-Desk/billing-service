@@ -76,6 +76,7 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.False(original.Livemode);
             Assert.Equal("active", original.Status);
             Assert.True(string.Equals(customer.Id, original.CustomerId, StringComparison.Ordinal));
+            Assert.NotNull(original.LatestInvoiceId);
             var originalItem = Assert.Single(original.Items.Data);
             Assert.True(string.Equals(firstPrice, originalItem.Price.Id, StringComparison.Ordinal));
 
@@ -87,13 +88,17 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.True(paid == replay, "The idempotent replay returned a different observation.");
             Assert.False(paid.HasPendingUpdate);
             Assert.True(paid.LatestInvoiceReported && paid.LatestInvoiceReference is not null);
+            Assert.False(string.Equals(original.LatestInvoiceId, paid.LatestInvoiceReference, StringComparison.Ordinal),
+                "The change did not produce a new invoice.");
             var paidInvoice = await ProviderAsync(() => invoices.GetAsync(paid.LatestInvoiceReference!, cancellationToken: token), "paid invoice lookup");
             Assert.False(paidInvoice.Livemode);
             Assert.Equal("paid", paidInvoice.Status);
+            Assert.True(paidInvoice.AmountPaid > 0 && string.Equals(customer.Id, paidInvoice.CustomerId, StringComparison.Ordinal));
             var changed = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "changed subscription lookup");
             Assert.Equal(2, changed.Items.Data.Count);
             var firstItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal));
             Assert.Equal(1, firstItem.Quantity);
+            Assert.Equal(1, Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, secondPrice, StringComparison.Ordinal)).Quantity);
 
             var decline = await ProviderAsync(() => methods.AttachAsync("pm_card_chargeCustomerFail",
                 new PaymentMethodAttachOptions { Customer = customer.Id }, cancellationToken: token), "decline test method attachment");
@@ -108,6 +113,13 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.True(pending.PendingMarkerMatches);
             Assert.NotNull(pending.PendingUpdateExpiresAt);
             Assert.True(pending.LatestInvoiceReported && pending.LatestInvoiceReference is not null);
+            Assert.False(string.Equals(paid.LatestInvoiceReference, pending.LatestInvoiceReference, StringComparison.Ordinal),
+                "The pending change did not produce a new invoice.");
+            var pendingInvoice = await ProviderAsync(() => invoices.GetAsync(pending.LatestInvoiceReference!, cancellationToken: token), "pending invoice lookup");
+            Assert.False(pendingInvoice.Livemode);
+            Assert.Equal("open", pendingInvoice.Status);
+            Assert.True(pendingInvoice.AmountDue > 0 && pendingInvoice.AttemptCount > 0 &&
+                string.Equals(customer.Id, pendingInvoice.CustomerId, StringComparison.Ordinal));
             var beforePayment = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "pending subscription lookup");
             Assert.Equal(1, Assert.Single(beforePayment.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
 
@@ -117,6 +129,7 @@ public sealed class StripeSubscriptionChangeSandboxTests
             }, cancellationToken: token), "pending invoice payment");
             Assert.False(recoveredInvoice.Livemode);
             Assert.Equal("paid", recoveredInvoice.Status);
+            Assert.True(string.Equals(customer.Id, recoveredInvoice.CustomerId, StringComparison.Ordinal));
             var recovered = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "recovered subscription lookup");
             Assert.False(recovered.Livemode);
             Assert.True(string.Equals(customer.Id, recovered.CustomerId, StringComparison.Ordinal));
