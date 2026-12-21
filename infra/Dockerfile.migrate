@@ -1,0 +1,20 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+RUN dotnet tool install dotnet-ef --tool-path /tools --version 10.0.16
+COPY ["src/Billing.Domain/Billing.Domain.csproj", "src/Billing.Domain/"]
+COPY ["src/Billing.Application/Billing.Application.csproj", "src/Billing.Application/"]
+COPY ["src/Billing.Infrastructure/Billing.Infrastructure.csproj", "src/Billing.Infrastructure/"]
+COPY ["Directory.Build.props", "."]
+RUN dotnet restore src/Billing.Infrastructure/Billing.Infrastructure.csproj
+COPY src/Billing.Domain/ src/Billing.Domain/
+COPY src/Billing.Application/ src/Billing.Application/
+COPY src/Billing.Infrastructure/ src/Billing.Infrastructure/
+RUN dotnet build src/Billing.Infrastructure/Billing.Infrastructure.csproj -c Release --no-restore
+RUN BILLING_MIGRATIONS_CONNECTION='Server=localhost;Database=Billing;Integrated Security=True;TrustServerCertificate=True' \
+	/tools/dotnet-ef migrations bundle --project src/Billing.Infrastructure/Billing.Infrastructure.csproj --context Billing.Infrastructure.Persistence.BillingDbContext --configuration Release --no-build --output /app/efbundle
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS migration
+USER $APP_UID
+WORKDIR /app
+COPY --from=build /app/efbundle .
+ENTRYPOINT ["./efbundle"]
