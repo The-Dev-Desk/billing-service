@@ -70,8 +70,6 @@ namespace Billing.Infrastructure.Persistence.Migrations
 
                     b.HasKey("OrganizationId");
 
-                    b.HasIndex("BillingAccountId");
-
                     b.ToTable("BillingOrganizations", null, t =>
                         {
                             t.HasCheckConstraint("CK_BillingOrganizations_OrganizationId_NotEmpty", "[OrganizationId] <> '00000000-0000-0000-0000-000000000000'");
@@ -357,6 +355,48 @@ namespace Billing.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Billing.Infrastructure.Persistence.SeatAssignmentRecord", b =>
+                {
+                    b.Property<string>("SessionReference")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ModuleCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("AssignedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("BillingAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("SessionReference", "OrganizationId", "ModuleCode", "UserId");
+
+                    b.HasIndex("BillingAccountId", "OrganizationId");
+
+                    b.HasIndex("BillingAccountId", "SessionReference");
+
+                    b.ToTable("SeatAssignments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SeatAssignments_BillingAccountId_NotEmpty", "[BillingAccountId] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_SeatAssignments_ModuleCode_Trimmed", "LEN([ModuleCode]) > 0 AND DATALENGTH([ModuleCode]) = DATALENGTH(LTRIM(RTRIM([ModuleCode])))");
+
+                            t.HasCheckConstraint("CK_SeatAssignments_OrganizationId_NotEmpty", "[OrganizationId] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_SeatAssignments_UserId_NotEmpty", "[UserId] <> '00000000-0000-0000-0000-000000000000'");
+                        });
+                });
+
             modelBuilder.Entity("Billing.Infrastructure.Persistence.StripeWebhookRecord", b =>
                 {
                     b.Property<string>("Reference")
@@ -547,6 +587,23 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
                         .WithMany()
                         .HasForeignKey("BillingAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Billing.Infrastructure.Persistence.SeatAssignmentRecord", b =>
+                {
+                    b.HasOne("Billing.Infrastructure.Persistence.BillingOrganizationRecord", null)
+                        .WithMany()
+                        .HasForeignKey("BillingAccountId", "OrganizationId")
+                        .HasPrincipalKey("BillingAccountId", "OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Billing.Infrastructure.Persistence.CheckoutCompletionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("BillingAccountId", "SessionReference")
+                        .HasPrincipalKey("BillingAccountId", "SessionReference")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -21,6 +21,7 @@ internal static class CheckoutEndpoints
         builder.Services.AddScoped<ICheckoutProposalReader, CheckoutProposalReader>();
         builder.Services.AddScoped<ICheckoutCompletionReader, CheckoutCompletionReader>();
         builder.Services.AddScoped<ICheckoutComparisonReader, CheckoutCompletionReader>();
+        builder.Services.AddScoped<ISeatAssignmentStore, SeatAssignmentStore>();
         builder.Services.AddScoped<ISubscriptionChangeJournal, SubscriptionChangeJournal>();
         builder.Services.AddScoped<ISubscriptionChangeStatusReader, SubscriptionChangeStatusReader>();
         builder.Services.AddScoped<IRefundSnapshotReader, RefundSnapshotReader>();
@@ -44,6 +45,7 @@ internal static class CheckoutEndpoints
         builder.Services.AddScoped<CheckoutStatusService>();
         builder.Services.AddScoped<CheckoutProposalService>();
         builder.Services.AddScoped<CheckoutCompletionService>();
+        builder.Services.AddScoped<SeatAssignmentService>();
         builder.Services.AddScoped<CheckoutQuantityComparisonService>();
         builder.Services.AddScoped<SubscriptionChangePreviewService>();
         builder.Services.AddScoped<SubscriptionChangeStatusService>();
@@ -70,6 +72,8 @@ internal static class CheckoutEndpoints
                 throw new InvalidOperationException("Subscription change previews require development Checkout.");
             if (app.Configuration.GetValue<bool>("Billing:ChangeQueries:Enabled"))
                 throw new InvalidOperationException("Subscription change queries require development Checkout.");
+            if (app.Configuration.GetValue<bool>("Billing:SeatAssignments:Enabled"))
+                throw new InvalidOperationException("Seat assignments require development Checkout.");
             return;
         }
         RequireTestStripeKey(app.Configuration);

@@ -22,7 +22,10 @@ public sealed class InitialBillingMigrationTests
     public async Task InitialMigration_CreatesOnlySupportedProjections()
     {
         await using var context = fixture.CreateContext();
-        Assert.EndsWith("_InitialBilling", Assert.Single(await context.Database.GetAppliedMigrationsAsync()), StringComparison.Ordinal);
+        var migrations = (await context.Database.GetAppliedMigrationsAsync()).ToArray();
+        Assert.Equal(2, migrations.Length);
+        Assert.EndsWith("_InitialBilling", migrations[0], StringComparison.Ordinal);
+        Assert.EndsWith("_AddSeatAssignments", migrations[1], StringComparison.Ordinal);
         await context.Database.OpenConnectionAsync();
         try
         {
@@ -34,7 +37,8 @@ public sealed class InitialBillingMigrationTests
                     OBJECT_ID(N'dbo.PaymentIntentSnapshots', N'U'),
                     OBJECT_ID(N'dbo.RefundSnapshots', N'U'),
                     OBJECT_ID(N'dbo.DisputeSnapshots', N'U'),
-                    OBJECT_ID(N'dbo.CheckoutCompletions', N'U');
+                    OBJECT_ID(N'dbo.CheckoutCompletions', N'U'),
+                    OBJECT_ID(N'dbo.SeatAssignments', N'U');
                 """;
             await using var reader = await command.ExecuteReaderAsync();
             Assert.True(await reader.ReadAsync());
@@ -44,6 +48,7 @@ public sealed class InitialBillingMigrationTests
             Assert.False(reader.IsDBNull(3));
             Assert.False(reader.IsDBNull(4));
             Assert.False(reader.IsDBNull(5));
+            Assert.False(reader.IsDBNull(6));
         }
         finally
         {

@@ -104,6 +104,31 @@ public sealed class CheckoutServiceTests
         Assert.Equal(1, gateway.CheckoutCalls);
     }
 
+    /// <summary>Allows a retry when the replacement safety read times out before a replacement is claimed.</summary>
+    [Fact]
+    public async Task Replace_TimeoutBeforeClaimDoesNotStartReplacement()
+    {
+        var authority = Guid.NewGuid();
+        var account = new BillingAccount(Guid.NewGuid(), authority);
+        var gateway = new TestGateway();
+        var validator = new TestReplacementValidator { Timeout = true };
+        var service = Service(new TestStore(account, authority), new TestAuthorizer(authority), new TestJournal(), gateway,
+            replacementValidator: validator);
+        var purchases = new[] { new ModulePurchase(authority, "reports", 1) };
+        var original = await service.StartAsync(account.Id, Guid.NewGuid(), purchases, "token", CancellationToken.None);
+        var operation = Guid.NewGuid();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ReplaceAsync(account.Id, operation, purchases,
+            "token", original.Reference, CancellationToken.None));
+        Assert.Equal(1, gateway.CheckoutCalls);
+        validator.Timeout = false;
+        var replacement = await service.ReplaceAsync(account.Id, operation, purchases, "token", original.Reference, CancellationToken.None);
+
+        Assert.Equal("cs_test_2", replacement.Reference);
+        Assert.Equal(2, gateway.CheckoutCalls);
+        Assert.Equal(2, validator.Calls);
+    }
+
     /// <summary>Reports a busy operation when another owner holds the Checkout lease.</summary>
     [Fact]
     public async Task Start_ReportsBusyWhenPriceFailureCannotReleaseLease()
@@ -269,12 +294,15 @@ public sealed class CheckoutServiceTests
     private sealed class TestReplacementValidator : ICheckoutReplacementValidator
     {
         public bool Fail { get; set; }
+        public bool Timeout { get; set; }
         public int Calls { get; private set; }
         public Task EnsureReplaceableAsync(string reference, string customerReference, CancellationToken cancellationToken)
         {
             Calls++;
             if (Fail)
                 throw new PaymentOperationException(ExternalOperationClaimStatus.Conflict);
+            if (Timeout)
+                throw new OperationCanceledException("Test provider timeout.");
             return Task.CompletedTask;
         }
     }

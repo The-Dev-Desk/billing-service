@@ -1,0 +1,173 @@
+using System.Text.Json;
+using Billing.Application.Payments;
+using Billing.Infrastructure.Payments;
+using Stripe;
+using Xunit;
+
+namespace Billing.IntegrationTests.Payments;
+
+/// <summary>Runs a Stripe sandbox test only after an explicit process-level opt-in.</summary>
+public sealed class StripeSandboxFactAttribute : FactAttribute
+{
+    /// <summary>Skips external sandbox tests unless they were explicitly enabled before test discovery.</summary>
+    public StripeSandboxFactAttribute()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("BILLING_STRIPE_SANDBOX_TESTS"), "true", StringComparison.Ordinal))
+            Skip = "Stripe sandbox tests require explicit opt-in and dedicated test-mode configuration.";
+    }
+}
+
+/// <summary>Verifies the unexposed change submitter against an explicitly configured Stripe sandbox.</summary>
+public sealed class StripeSubscriptionChangeSandboxTests
+{
+    /// <summary>Exercises paid, declined, and recovered test-mode subscription changes using a synthetic customer.</summary>
+    [StripeSandboxFact]
+    [Trait("Category", "StripeSandbox")]
+    public async Task Submit_HandlesPaidAndPendingChangesInSandbox()
+    {
+        var key = RequiredSetting("BILLING_STRIPE_SANDBOX_KEY");
+        var firstPrice = RequiredSetting("BILLING_STRIPE_SANDBOX_PRICE_ONE");
+        var secondPrice = RequiredSetting("BILLING_STRIPE_SANDBOX_PRICE_TWO");
+        Assert.True(key.StartsWith("sk_test_", StringComparison.Ordinal) && key.Length > 8, "A full Stripe test-mode key is required.");
+        Assert.True(firstPrice.StartsWith("price_", StringComparison.Ordinal) && secondPrice.StartsWith("price_", StringComparison.Ordinal) &&
+            !string.Equals(firstPrice, secondPrice, StringComparison.Ordinal), "Two distinct sandbox price references are required.");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var client = new StripeClient(key, httpClient: new SystemNetHttpClient(http, maxNetworkRetries: 0));
+        var customers = new CustomerService(client);
+        var methods = new PaymentMethodService(client);
+        var subscriptions = new SubscriptionService(client);
+        var invoices = new InvoiceService(client);
+        var submitter = new StripeSubscriptionChangeSubmitter(client);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var token = timeout.Token;
+        var probeId = Guid.NewGuid();
+        Customer? customer = null;
+
+        try
+        {
+            await ProviderAsync(async () =>
+            {
+                await new StripeCheckoutPriceValidator(client).ValidateAsync([firstPrice, secondPrice], token);
+                return true;
+            }, "price validation");
+            customer = await ProviderAsync(() => customers.CreateAsync(new CustomerCreateOptions
+            {
+                Description = "Billing isolated subscription-change sandbox test",
+                Metadata = new Dictionary<string, string> { ["billing_sandbox_probe"] = probeId.ToString("N") }
+            }, cancellationToken: token), $"customer creation (probe {probeId:N})");
+            Assert.False(customer.Livemode);
+            var successful = await ProviderAsync(() => methods.CreateAsync(new PaymentMethodCreateOptions
+            {
+                Type = "card", Card = new PaymentMethodCardOptions { Token = "tok_visa" }
+            }, cancellationToken: token), "test payment method creation");
+            successful = await ProviderAsync(() => methods.AttachAsync(successful.Id,
+                new PaymentMethodAttachOptions { Customer = customer.Id }, cancellationToken: token), "test payment method attachment");
+            await ProviderAsync(() => customers.UpdateAsync(customer.Id, new CustomerUpdateOptions
+            {
+                InvoiceSettings = new CustomerInvoiceSettingsOptions { DefaultPaymentMethod = successful.Id }
+            }, cancellationToken: token), "customer payment method update");
+            var original = await ProviderAsync(() => subscriptions.CreateAsync(new SubscriptionCreateOptions
+            {
+                Customer = customer.Id,
+                PaymentBehavior = "error_if_incomplete",
+                Items = [new SubscriptionItemOptions { Price = firstPrice, Quantity = 1 }]
+            }, cancellationToken: token), "subscription creation");
+            Assert.False(original.Livemode);
+            Assert.Equal("active", original.Status);
+            Assert.True(string.Equals(customer.Id, original.CustomerId, StringComparison.Ordinal));
+            Assert.NotNull(original.LatestInvoiceId);
+            var originalItem = Assert.Single(original.Items.Data);
+            Assert.True(string.Equals(firstPrice, originalItem.Price.Id, StringComparison.Ordinal));
+
+            var accountId = Guid.NewGuid();
+            var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
+                [new SubscriptionChangeItem(null, secondPrice, 1, false)]);
+            var preview = await ProviderAsync(() => new StripeSubscriptionChangePreviewSource(client, TimeProvider.System)
+                .PreviewAsync(customer.Id, original.Id, paidRequest.Items, token), "change invoice preview");
+            Assert.Equal(original.Id, preview.SubscriptionReference);
+            var afterPreview = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "post-preview subscription lookup");
+            Assert.Single(afterPreview.Items.Data);
+            Assert.Equal(original.LatestInvoiceId, afterPreview.LatestInvoiceId);
+            var paid = await ProviderAsync(() => submitter.SubmitAsync(paidRequest, token), "paid change submission");
+            var replay = await ProviderAsync(() => submitter.SubmitAsync(paidRequest, token), "paid change replay");
+            Assert.True(paid == replay, "The idempotent replay returned a different observation.");
+            Assert.False(paid.HasPendingUpdate);
+            Assert.True(paid.LatestInvoiceReported && paid.LatestInvoiceReference is not null);
+            Assert.False(string.Equals(original.LatestInvoiceId, paid.LatestInvoiceReference, StringComparison.Ordinal),
+                "The change did not produce a new invoice.");
+            var paidInvoice = await ProviderAsync(() => invoices.GetAsync(paid.LatestInvoiceReference!, cancellationToken: token), "paid invoice lookup");
+            Assert.False(paidInvoice.Livemode);
+            Assert.Equal("paid", paidInvoice.Status);
+            Assert.Equal(paidInvoice.Currency, preview.Currency);
+            Assert.True(paidInvoice.AmountPaid > 0 && string.Equals(customer.Id, paidInvoice.CustomerId, StringComparison.Ordinal));
+            var changed = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "changed subscription lookup");
+            Assert.Equal(2, changed.Items.Data.Count);
+            var firstItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal));
+            Assert.Equal(1, firstItem.Quantity);
+            Assert.Equal(1, Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, secondPrice, StringComparison.Ordinal)).Quantity);
+
+            var decline = await ProviderAsync(() => methods.AttachAsync("pm_card_chargeCustomerFail",
+                new PaymentMethodAttachOptions { Customer = customer.Id }, cancellationToken: token), "decline test method attachment");
+            await ProviderAsync(() => customers.UpdateAsync(customer.Id, new CustomerUpdateOptions
+            {
+                InvoiceSettings = new CustomerInvoiceSettingsOptions { DefaultPaymentMethod = decline.Id }
+            }, cancellationToken: token), "decline test method selection");
+            var pendingRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
+                [new SubscriptionChangeItem(firstItem.Id, null, 2, false)]);
+            var pending = await ProviderAsync(() => submitter.SubmitAsync(pendingRequest, token), "pending change submission");
+            Assert.True(pending.HasPendingUpdate);
+            Assert.True(pending.PendingMarkerMatches);
+            Assert.NotNull(pending.PendingUpdateExpiresAt);
+            Assert.True(pending.LatestInvoiceReported && pending.LatestInvoiceReference is not null);
+            Assert.False(string.Equals(paid.LatestInvoiceReference, pending.LatestInvoiceReference, StringComparison.Ordinal),
+                "The pending change did not produce a new invoice.");
+            var pendingInvoice = await ProviderAsync(() => invoices.GetAsync(pending.LatestInvoiceReference!, cancellationToken: token), "pending invoice lookup");
+            Assert.False(pendingInvoice.Livemode);
+            Assert.Equal("open", pendingInvoice.Status);
+            Assert.True(pendingInvoice.AmountDue > 0 && pendingInvoice.AttemptCount > 0 &&
+                string.Equals(customer.Id, pendingInvoice.CustomerId, StringComparison.Ordinal));
+            var beforePayment = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "pending subscription lookup");
+            Assert.Equal(1, Assert.Single(beforePayment.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
+
+            var recoveredInvoice = await ProviderAsync(() => invoices.PayAsync(pending.LatestInvoiceReference!, new InvoicePayOptions
+            {
+                PaymentMethod = successful.Id
+            }, cancellationToken: token), "pending invoice payment");
+            Assert.False(recoveredInvoice.Livemode);
+            Assert.Equal("paid", recoveredInvoice.Status);
+            Assert.True(string.Equals(customer.Id, recoveredInvoice.CustomerId, StringComparison.Ordinal));
+            var recovered = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "recovered subscription lookup");
+            Assert.False(recovered.Livemode);
+            Assert.True(string.Equals(customer.Id, recovered.CustomerId, StringComparison.Ordinal));
+            Assert.Null(recovered.PendingUpdate);
+            Assert.Equal(2, Assert.Single(recovered.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
+            Assert.True(recovered.Metadata.TryGetValue(StripeSubscriptionChangeSubmission.OperationMarkerKey, out var marker) &&
+                string.Equals(pendingRequest.OperationMarker, marker, StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (customer is not null)
+            {
+                var deleted = await ProviderAsync(() => customers.DeleteAsync(customer.Id, cancellationToken: CancellationToken.None),
+                    $"synthetic customer cleanup (probe {probeId:N})");
+                Assert.True(deleted.Deleted, $"The synthetic sandbox customer for probe {probeId:N} was not deleted.");
+            }
+        }
+    }
+
+    private static string RequiredSetting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value && value == value.Trim()
+        ? value : throw new InvalidOperationException($"The required sandbox setting {name} is missing or invalid.");
+
+    private static async Task<T> ProviderAsync<T>(Func<Task<T>> operation, string stage)
+    {
+        try
+        {
+            return await operation();
+        }
+        catch (Exception exception) when (exception is StripeException or HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
+        {
+            throw new InvalidOperationException($"Stripe sandbox test failed during {stage}; inspect the sandbox without exposing provider responses.");
+        }
+    }
+}

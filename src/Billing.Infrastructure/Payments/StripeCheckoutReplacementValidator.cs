@@ -7,6 +7,7 @@ namespace Billing.Infrastructure.Payments;
 /// <summary>Validates that an expired test-mode Stripe Checkout session cannot be completed or recovered.</summary>
 public sealed class StripeCheckoutReplacementValidator : ICheckoutReplacementValidator
 {
+    private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(20);
     private readonly IStripeClient client;
 
     /// <summary>Creates a validator for the configured Stripe account.</summary>
@@ -20,7 +21,9 @@ public sealed class StripeCheckoutReplacementValidator : ICheckoutReplacementVal
             throw new ArgumentException("A valid Checkout session reference is required.", nameof(reference));
         if (string.IsNullOrWhiteSpace(customerReference))
             throw new ArgumentException("A customer reference is required.", nameof(customerReference));
-        var session = await new Stripe.Checkout.SessionService(client).GetAsync(reference, cancellationToken: cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProviderTimeout);
+        var session = await new Stripe.Checkout.SessionService(client).GetAsync(reference, cancellationToken: timeout.Token);
         if (!string.Equals(session.Id, reference, StringComparison.Ordinal) ||
             !string.Equals(session.CustomerId, customerReference, StringComparison.Ordinal) || session.Mode != "subscription" ||
             StripeResponseFields.RequiredBoolean(session, "livemode") ||

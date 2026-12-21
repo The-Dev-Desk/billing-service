@@ -7,6 +7,9 @@ projects, plus unit and integration test projects. The API exposes a process
 liveness endpoint and Development-only OpenAPI. Optional payer association,
 test-mode Checkout, payment-method portal, subscription, invoice, payment-intent, refund, and dispute queries, and
 webhook ingestion routes require SQL and are disabled by default. Liveness does not establish readiness.
+An optional Development-only database connectivity probe is separate from
+liveness; it does not check schema, Stripe, Identity, webhook processing, or
+the ability to complete a billing workflow.
 
 The domain can represent a draft purchase of seats for modules in multiple
 organizations. The Stripe adapter can create customers and hosted Checkout and
@@ -32,7 +35,12 @@ item page, without deriving organization allocations or payment. A separate paym
 endpoint uses the payer's completed, matching customer association and a Stripe
 payment-method update deep link. A separately enabled test-mode cancellation
 deep link affects an entire owned subscription, not an individual organization
-or module. Subscription changes and seat management are not available.
+or module. Subscription changes and enforceable seat management are not available.
+An independently enabled Development-only assignment experiment records users
+against the original Checkout proposal, including unpaid sessions. Its original
+capacity limit and point-in-time Identity membership checks do not establish
+current paid capacity, continuing membership, or entitlement. No access decision
+may rely on these records.
 An opt-in test-mode invoice preview can estimate a proposed multi-item change
 when current price totals still match the recorded Checkout and Stripe explicitly
 reports no pending update; it does not apply
@@ -40,8 +48,15 @@ the change or reserve the estimate. Stripe's hosted update flow does not support
 multi-product subscriptions, so it cannot implement the required module changes.
 The schema includes a fenced change-submission journal, but it has no mutation
 or reconciliation workflow and must not be used to submit changes. An
-unregistered submission primitive binds an operation marker into canonical
-Stripe requests. The marker is mutable and
+unregistered coordinator can fence an exact provider request and record a
+response without resolving it. It does not authorize users or validate current
+provider state. A separate unregistered orchestration layer performs current payer
+and organization checks and point-in-time provider preflight for an initial
+submission, and reauthorizes the saved allocation before an exact-request retry.
+It does not reserve authority or provider state, reconcile outcomes, or release
+the fence. The original Checkout comparison is not a current allocation after a
+successful change. An unregistered submission primitive binds an operation marker
+into canonical Stripe requests. The marker is mutable and
 is not proof of application, causation, payment, or entitlement. A separately
 enabled, authorized read-only change-status endpoint can report journaled attempts;
 its stored response observations are not proof of application or payment, and no
@@ -62,9 +77,10 @@ fetching current test-mode Stripe state and recording associations or snapshots.
 and other unsupported event types remain unprocessed in the inbox; snapshots do not establish entitlements or a complete
 payment ledger. The Checkout association includes a potentially stale session
 payment-status observation, not an entitlement or proof of ongoing payment.
-The initial EF Core migration creates the payer/organization mappings, inbox,
-refund and dispute snapshots, Checkout completion associations, and external-operation journal in a separate SQL database. These pieces alone do not
-provide billing or paid entitlements.
+EF Core migrations create the payer/organization mappings, inbox,
+refund and dispute snapshots, Checkout completion associations, proposal
+assignments, and external-operation journal in a separate SQL database. These
+pieces alone do not provide billing or paid entitlements.
 
 For development, a payer has an authority organization. Its owner may link a
 second organization only if that same user also owns the second organization.
@@ -72,7 +88,9 @@ An owner of both organizations can discover the existing payer from either
 linked organization without creating a new account.
 The service validates bearer tokens and recent MFA evidence and asks Identity
 for current tenant access and owner status; it does not trust a submitted
-organization ID as authorization. The Identity checks are separate HTTP
+organization ID as authorization. The two Identity checks and response-body
+reads share a 15-second timeout; an upstream timeout returns an unavailable
+response rather than granting access. The Identity checks are separate HTTP
 requests, not an atomic transaction with a Billing mutation. Production needs a
 reviewed cross-service authorization and revocation model, durable audit, and
 database controls before these endpoints can be enabled outside Development.

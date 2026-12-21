@@ -141,10 +141,20 @@ internal sealed class StripeSubscriptionChangeSubmission
     };
 }
 
+/// <summary>Submits an exact provider request without interpreting its outcome as payment or application.</summary>
+internal interface ISubscriptionChangeSubmitter
+{
+    /// <summary>Submits the canonical provider request.</summary>
+    /// <param name="request">The immutable provider parameters.</param>
+    /// <param name="cancellationToken">The caller cancellation token.</param>
+    /// <returns>A limited provider response observation.</returns>
+    Task<SubscriptionChangeAcknowledgement> SubmitAsync(StripeSubscriptionChangeSubmission request, CancellationToken cancellationToken);
+}
+
 /// <summary>Submits a test-mode Stripe subscription change for a future journaled workflow.</summary>
 /// <remarks>The caller must authorize, fence and journal the exact canonical provider parameters and allocation context before submission, and reconcile every outcome.
 /// A successful response does not establish that the change applied or was paid. This adapter is not registered or exposed by the API.</remarks>
-internal sealed class StripeSubscriptionChangeSubmitter
+internal sealed class StripeSubscriptionChangeSubmitter : ISubscriptionChangeSubmitter
 {
     private readonly IStripeClient client;
 
@@ -164,7 +174,7 @@ internal sealed class StripeSubscriptionChangeSubmitter
     /// <param name="request">The canonical submission parameters.</param>
     /// <param name="cancellationToken">The caller cancellation token.</param>
     /// <returns>A limited response observation, which does not prove application or payment.</returns>
-    internal async Task<SubscriptionChangeAcknowledgement> SubmitAsync(StripeSubscriptionChangeSubmission request, CancellationToken cancellationToken)
+    public async Task<SubscriptionChangeAcknowledgement> SubmitAsync(StripeSubscriptionChangeSubmission request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

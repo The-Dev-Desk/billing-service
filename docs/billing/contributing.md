@@ -51,6 +51,20 @@ The initial migration is a clean baseline for a fresh development database; it
 does not upgrade databases created with the earlier undeployed migration history.
 Do not clear existing data to make a migration succeed.
 
+`infra/Dockerfile.migrate` builds a separate, non-root EF migration bundle, as
+in Identity. From the repository root, `bash scripts/test-migration-image.sh`
+builds the image and verifies it against a disposable Docker SQL Server. The
+test requires Docker, Bash, and OpenSSL; it does not connect to Azure or an
+existing database. CI runs the same test. The image requires
+`BILLING_MIGRATIONS_CONNECTION` at runtime and does not embed credentials.
+
+The image is an artifact, not a deployment workflow. Before using it against a
+real environment, establish and approve the immutable image, target database,
+least-privilege migration identity, backup and restore plan, network access, and
+separate protected migration workflow. Do not pass connection strings as
+command-line arguments or store them in the image. No production migration is
+automated or authorized by this smoke test.
+
 ## Local sandbox secrets
 
 For a step-by-step Stripe sandbox, test-price, and local webhook-forwarding
@@ -91,6 +105,15 @@ These routes are disabled by default and fail startup if enabled outside the
 Development environment. They are for test data only and are omitted from
 OpenAPI while the contracts are evolving. Checkout can create Stripe test-mode
 subscriptions, but the service does not process payments or activate entitlements.
+
+For a database connectivity probe, set `Billing:DatabaseHealth:Enabled=true`
+and configure `ConnectionStrings:Billing` from a secure local source. The
+unauthenticated `GET /health/database` returns `Healthy` (200) or `Unhealthy`
+(503) without connection details; use it only on a trusted development network.
+The probe has a four-second timeout and is disabled by default. It checks SQL
+connectivity only, not migrations, permissions for every operation, Stripe,
+Identity, webhook processing, or billing readiness. `/health` remains a separate
+process liveness check and does not depend on SQL.
 
 To enable payer routes, configure a dedicated migrated Billing database via
 `ConnectionStrings:Billing`, set `Billing:Accounts:Enabled=true`, and provide:
@@ -197,6 +220,12 @@ them or using a different key conflicts and requires reconciliation. An
 uncertain Checkout provider call retains its lease and must not be treated as
 proof that no session exists.
 Completed session replays do not depend on revalidating current prices.
+Customer, Checkout, and payment-method session creation, Checkout status reads,
+and the replacement safety check each have a 20-second Stripe request deadline.
+A timeout returns 503 when the caller has not canceled;
+it does not establish whether Stripe created an object. For Checkout, preserve
+the original idempotency key and parameters and follow the journal's retry or
+reconciliation outcome rather than starting a different attempt.
 
 An authorized caller can read the latest journaled draft at
 `GET /v1/billing-accounts/{accountId}/checkout/proposal`. The caller must still
@@ -440,6 +469,29 @@ stale, and does not establish ongoing payment, settlement, or entitlements.
 A 404 may mean the
 worker has not processed the event; it does not prove that no subscription
 exists. Enabling Checkout does not enable the worker.
+
+For isolated Development testing only, set `Billing:SeatAssignments:Enabled=true`
+in addition to the payer and Checkout settings. For a recorded completion, use
+`GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/assignments?organizationId=<guid>&moduleCode=<code>`
+to list up to 20 assigned user IDs, with a nullable `nextCursor`; supply it as
+`after=<guid>` for the next page. Use `PUT` or `DELETE` on the same path with
+`/{userId}` appended before the query string to assign or remove a user. PUT
+and DELETE are idempotent. The caller must currently own the payer and every
+organization in the original proposal, and those organizations must remain
+linked. PUT also asks Identity for an active tenant membership and requires the
+caller to have Identity's tenant user-read permission. An unavailable or
+unauthorized proposal or member returns 404; the original proposal's seat limit
+returns 409 when full. Removing an assignment does not require the user to
+remain active. Responses are not cached.
+
+These records are **only assignments against the original Checkout proposal**.
+They can be recorded when Checkout is unpaid. They do not prove current Stripe
+quantities, subscription status, payment, continuing Identity membership, or
+access, and must not be used to grant access. Identity checks and Billing writes
+are not atomic; pagination is not a snapshot. Later subscription changes and
+revocation are not synchronized. Authoritative capacity, access decisions, and
+revocation remain unimplemented; do not enable this feature in production.
+
 An authorized caller can also request
 `GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/quantity-comparison`.
 The API aggregates the original journaled quantities by Stripe price and
@@ -461,7 +513,8 @@ resolves prices from its configured catalog, requires the current subscription
 items to match the original Checkout price totals and Stripe to explicitly report
 no pending update, validates the requested
 prices, and previews at most 20 item changes with Stripe's
-`create_prorations` behavior. Incomplete pages, duplicate current prices,
+`always_invoice` behavior, matching the planned submission's proration policy.
+Incomplete pages, duplicate current prices,
 quantity drift, a pending or unknown pending-update state, and requests with no
 provider item changes return 409. This is
 not a way to reallocate seats between organizations without changing provider
@@ -551,10 +604,25 @@ modifications match the saved basis and desired totals, and checks the payer,
 operation and subscription against the journal row during restoration. It does
 not itself authorize the caller, verify the Checkout association, or guarantee the
 provider basis remains current. Requests exceeding 16,000 UTF-16 characters are
-rejected. Future changes must retain support for both provider request versions and
-integrate the complete request with authorization and reconciliation before use.
-The existing preview uses a different proration
-policy and is not an exact quote for this submission. No endpoint invokes it.
+rejected. An unregistered internal coordinator checks the recorded Checkout
+customer and subscription, claims the complete request in the journal before
+calling the provider, and records the response only under the acquired lease. A
+provider exception, cancellation, or lost lease leaves the operation unresolved;
+an identical retry must restore its exact saved request and remains subject to
+the journal's lease and retry window. The coordinator does not authorize users,
+check that the provider basis is current, reconcile payment or application, or
+release the fence. It must not be exposed until those protections are implemented.
+A separate unregistered orchestration layer shares the preview's authorization
+and provider preflight for an initial submission, capturing each resolved price
+in the saved allocation. It reauthorizes the original and saved proposed
+organizations before an exact-request retry; a changed proposal conflicts.
+These checks do not reserve Identity authority or Stripe state. They still use
+the original Checkout as their basis and cannot support a subsequent change
+after provider quantities diverge. The layer has no public route, reconciliation,
+recovery, entitlement decision, or safe fence release.
+The preview remains an estimate, not an exact quote for this submission: the
+preview does not reserve the proration time, provider state, prices, or payment.
+No endpoint invokes the submission layer.
 Stripe notes that a pending update can be applied without successful payment when
 a paused subscription resumes to active or past due. Therefore even a verified
 pending-update-applied event is not, by itself, proof of payment. See
@@ -654,6 +722,43 @@ Use .NET user secrets or environment variables for local connection strings
 and signing secrets; never commit them. Configure a trusted TLS edge and
 appropriate CORS before connecting a separate browser application. No CORS
 policy is enabled by default.
+
+## Azure foundation
+
+`infra/terraform` contains an undeployed foundation for a separate Billing SQL
+database and an internal Container App. It expects an existing, appropriately
+secured SQL server, Container Apps environment, and registry. The server may be
+shared with Identity, but the Billing database must be separate. Review the
+server's Entra-only authentication, private networking, backups, registry access,
+and the environment's logging before using it. The registry ID and login server
+must identify the same registry, configured for registry-level RBAC.
+
+The API uses a dedicated managed identity with registry-scoped `AcrPull` and a
+digest-pinned image. It runs in Production with account, webhook, and worker
+features explicitly disabled; `/health` is liveness only. No database access,
+secrets, migrations, public API routing, alerts, or deployment automation are
+wired. This is not a functional Billing deployment or a production release.
+
+The backend follows Identity's Azure AD-authenticated remote-state pattern; use
+separate state and restricted access for each environment. Never commit backend
+configuration, state, variable files, credentials, or customer data. Applying
+the configuration can incur Azure SQL, Container Apps, registry, networking, and
+monitoring charges, including for shared resources. Review current prices and
+obtain explicit approval before provisioning. `prevent_destroy` protects the
+database while its resource configuration remains present, but is not a backup.
+
+Validate locally without authenticating to Azure or provisioning resources:
+
+```powershell
+terraform -chdir=infra\terraform fmt -check -recursive
+terraform -chdir=infra\terraform init -backend=false -input=false -lockfile=readonly
+terraform -chdir=infra\terraform validate
+terraform -chdir=infra\terraform test
+```
+
+The Terraform tests use mocked providers and do not verify Azure permissions,
+network reachability, image availability, database recovery, or a real deployment.
+The separate CI workflow runs the same checks without Azure credentials.
 
 ## Documentation site
 

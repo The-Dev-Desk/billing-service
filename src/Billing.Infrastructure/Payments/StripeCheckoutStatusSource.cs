@@ -6,6 +6,7 @@ namespace Billing.Infrastructure.Payments;
 /// <summary>Retrieves the current test-mode state of a recorded Stripe Checkout session.</summary>
 public sealed class StripeCheckoutStatusSource : ICheckoutStatusSource
 {
+    private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(20);
     private readonly IStripeClient client;
 
     /// <summary>Creates a status source for the configured Stripe account.</summary>
@@ -22,7 +23,9 @@ public sealed class StripeCheckoutStatusSource : ICheckoutStatusSource
             throw new ArgumentException("A valid Checkout session reference is required.", nameof(reference));
         if (string.IsNullOrWhiteSpace(customerReference))
             throw new ArgumentException("A customer reference is required.", nameof(customerReference));
-        var session = await new Stripe.Checkout.SessionService(client).GetAsync(reference, cancellationToken: cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProviderTimeout);
+        var session = await new Stripe.Checkout.SessionService(client).GetAsync(reference, cancellationToken: timeout.Token);
         bool liveMode;
         try
         {

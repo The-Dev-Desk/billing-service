@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Billing.Application.Payments;
 using Billing.Domain.Subscriptions;
 using Billing.Infrastructure.Payments;
@@ -242,6 +243,98 @@ public sealed class SubscriptionChangeJournalTests
         Assert.Equal(organization, Assert.Single(restored.Purchases).OrganizationId);
     }
 
+    /// <summary>Binds the preflight's exact resolved allocation and provider items to the canonical request.</summary>
+    [Fact]
+    public void PreparedPlan_BindsResolvedPricesAndProviderChanges()
+    {
+        var account = Guid.NewGuid();
+        var organization = Guid.NewGuid();
+        var purchase = new ModulePurchase(organization, "reports", 3);
+        var completion = new CheckoutCompletion("cs_test_1", "sub_test", new CheckoutProposal(Guid.NewGuid(), true, [purchase]),
+            DateTimeOffset.UtcNow, "unpaid");
+        var basis = new CheckoutComparisonBasis(completion, [new CheckoutLine("price_reports", 2)]);
+        var authorized = new AuthorizedSubscriptionChange(account, "cs_test_1", "cus_test", basis,
+            [new ResolvedSubscriptionChangeAllocation(purchase, "price_reports")], new Dictionary<string, long> { ["price_reports"] = 3 });
+        var page = new SubscriptionItemPage([new("si_reports", "price_reports", 2, null, null)], null, false);
+        var plan = new PreparedSubscriptionChange(authorized, page, [new("si_reports", null, 3, false)]);
+        var operation = Guid.NewGuid();
+
+        var request = SubscriptionChangeJournalRequest.Create(plan, operation);
+        Assert.Equal(account, request.Provider.AccountId);
+        Assert.Equal(operation, request.Provider.OperationId);
+        Assert.Equal("cus_test", request.Provider.CustomerReference);
+        Assert.Equal("sub_test", request.Provider.SubscriptionReference);
+        var savedPurchase = Assert.Single(request.Purchases);
+        Assert.Equal(purchase.OrganizationId, savedPurchase.OrganizationId);
+        Assert.Equal(purchase.ModuleCode, savedPurchase.ModuleCode);
+        Assert.Equal(purchase.Seats, savedPurchase.Seats);
+        Assert.Equal(new CheckoutLine("price_reports", 2), Assert.Single(request.BaselineLines));
+        Assert.Equal(new CheckoutLine("price_reports", 3), Assert.Single(request.DesiredLines));
+        Assert.Equal(plan.Changes, request.Provider.Items);
+        Assert.Throws<ArgumentException>(() => SubscriptionChangeJournalRequest.Create(plan with
+        {
+            Changes = [new SubscriptionChangeItem("si_reports", null, 4, false)]
+        }, operation));
+        Assert.Throws<ArgumentException>(() => SubscriptionChangeJournalRequest.Create(plan with
+        {
+            Page = page with { NextCursor = "si_more" }
+        }, operation));
+    }
+
+    /// <summary>Retries an uncertain submission from its persisted request without releasing the subscription fence.</summary>
+    [Fact]
+    public async Task Coordinator_RetriesExactJournaledRequestAndRetainsFence()
+    {
+        var clock = new TestClock();
+        var (accountId, subscription) = await SeedAsync(clock);
+        string customer;
+        string session;
+        Guid organization;
+        await using (var context = fixture.CreateContext())
+        {
+            var account = await context.BillingAccounts.SingleAsync(item => item.Id == accountId);
+            customer = account.CustomerReference!;
+            organization = account.AuthorityOrganizationId;
+            var completion = await context.Set<CheckoutCompletionRecord>().SingleAsync(item => item.BillingAccountId == accountId);
+            session = completion.SessionReference;
+            completion.RequestData = JsonSerializer.Serialize(new { version = 2, items = new[]
+            {
+                new { OrganizationId = organization, ModuleCode = "reports", Seats = 2, PriceReference = "price_reports" }
+            } });
+            await context.SaveChangesAsync();
+        }
+        var operation = Guid.NewGuid();
+        var provider = new StripeSubscriptionChangeSubmission(accountId, operation, customer, subscription, [new("si_reports", null, 3, false)]);
+        var page = new SubscriptionItemPage([new("si_reports", "price_reports", 2, null, null)], null, false);
+        var catalog = new CheckoutCatalog([new("reports", "price_reports")],
+            new Uri("https://example.test/success"), new Uri("https://example.test/cancel"));
+        var request = SubscriptionChangeJournalRequest.Create(session, provider, page, [new ModulePurchase(organization, "reports", 3)], catalog);
+        var journal = new SubscriptionChangeJournal(fixture.CreateContextFactory(), clock);
+        var submitter = new CoordinatorSubmitter { Fail = true };
+        var coordinator = new SubscriptionChangeSubmissionCoordinator(new CheckoutCompletionReader(fixture.CreateContextFactory()), journal, submitter);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => coordinator.SubmitAsync(request, CancellationToken.None));
+        var saved = await journal.FindAsync(accountId, operation, CancellationToken.None);
+        Assert.NotNull(saved);
+        Assert.Null(saved.SubmittedAt);
+        Assert.Equal(SubscriptionChangeClaimStatus.Busy, await coordinator.SubmitAsync(request, CancellationToken.None));
+        Assert.Equal(1, submitter.Calls);
+        clock.Now += TimeSpan.FromMinutes(5);
+        submitter.Fail = false;
+        var restored = SubscriptionChangeJournalRequest.Restore(saved);
+        Assert.Equal(SubscriptionChangeClaimStatus.Submitted, await coordinator.SubmitAsync(restored, CancellationToken.None));
+        Assert.Equal(2, submitter.Calls);
+        Assert.Equal(provider.CanonicalData, submitter.LastRequest);
+        var recorded = await journal.FindAsync(accountId, operation, CancellationToken.None);
+        Assert.NotNull(recorded);
+        Assert.Equal(clock.Now, recorded.SubmittedAt);
+        Assert.Equal(submitter.Observation, recorded.Acknowledgement);
+        Assert.Equal(SubscriptionChangeClaimStatus.Submitted, await coordinator.SubmitAsync(restored, CancellationToken.None));
+        Assert.Equal(2, submitter.Calls);
+        Assert.Equal(SubscriptionChangeClaimStatus.Conflict,
+            (await journal.ClaimAsync(accountId, subscription, Guid.NewGuid(), "different", CancellationToken.None)).Status);
+    }
+
     /// <summary>Rejects missing payer associations and fails on inconsistent customer records.</summary>
     [Fact]
     public async Task Claim_RequiresRecordedMatchingCustomerAssociation()
@@ -292,6 +385,23 @@ public sealed class SubscriptionChangeJournalTests
             await context.SaveChangesAsync();
         }
         return (account, subscription);
+    }
+
+    private sealed class CoordinatorSubmitter : ISubscriptionChangeSubmitter
+    {
+        public bool Fail { get; set; }
+        public int Calls { get; private set; }
+        public string? LastRequest { get; private set; }
+        public SubscriptionChangeAcknowledgement Observation { get; } = new(false, null, true, "in_test");
+
+        public Task<SubscriptionChangeAcknowledgement> SubmitAsync(StripeSubscriptionChangeSubmission request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            LastRequest = request.CanonicalData;
+            if (Fail)
+                throw new HttpRequestException("Simulated uncertain provider outcome.");
+            return Task.FromResult(Observation);
+        }
     }
 
     private sealed class TestClock : TimeProvider

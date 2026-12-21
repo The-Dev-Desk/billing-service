@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export MSYS_NO_PATHCONV=1
+
+# The script creates and removes only its own disposable Docker resources.
+suffix="${RANDOM}-${RANDOM}-$$"
+image="billing-migration-smoke:${suffix}"
+network_id=""
+sql_id=""
+log_file="$(mktemp)"
+
+cleanup() {
+	if [[ -n "$sql_id" ]]; then docker rm -f "$sql_id" >/dev/null; fi
+	if [[ -n "$network_id" ]]; then docker network rm "$network_id" >/dev/null; fi
+	docker image rm "$image" >/dev/null 2>&1 || true
+	rm -f "$log_file"
+}
+trap cleanup EXIT
+
+docker build -f infra/Dockerfile.migrate -t "$image" .
+
+uid="$(docker run --rm --entrypoint id "$image" -u)"
+if [[ ! "$uid" =~ ^[1-9][0-9]*$ ]]; then
+	echo "Migration image must run as a non-root user." >&2
+	exit 1
+fi
+
+if docker run --rm "$image" >"$log_file" 2>&1; then
+	echo "Migration unexpectedly succeeded without a connection." >&2
+	exit 1
+fi
+if ! grep -q 'Set BILLING_MIGRATIONS_CONNECTION' "$log_file"; then
+	echo "Migration did not report the missing connection as expected." >&2
+	cat "$log_file" >&2
+	exit 1
+fi
+
+network_id="$(docker network create "billing-migration-${suffix}")"
+export MSSQL_SA_PASSWORD="Test-A1!$(openssl rand -hex 16)"
+export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+sql_id="$(docker run -d --network "$network_id" --network-alias sql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD 'mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff')"
+
+ready=false
+for _ in {1..60}; do
+	if docker exec -e SQLCMDPASSWORD "$sql_id" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1' >/dev/null 2>&1; then
+		ready=true
+		break
+	fi
+	sleep 2
+done
+if [[ "$ready" != true ]]; then
+	echo "Disposable SQL Server did not become ready." >&2
+	exit 1
+fi
+
+export BILLING_MIGRATIONS_CONNECTION="Server=sql,1433;Database=BillingMigrationSmoke;User Id=sa;Password=${MSSQL_SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;Connect Timeout=10"
+docker run --rm --network "$network_id" -e BILLING_MIGRATIONS_CONNECTION "$image"
+
+query="SET NOCOUNT ON; IF OBJECT_ID(N'dbo.BillingAccounts', N'U') IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory WHERE MigrationId = N'20261221030804_InitialBilling') THROW 50000, 'Expected Billing migration was not applied.', 1; SELECT COUNT(*) FROM dbo.__EFMigrationsHistory;"
+count_before="$(docker exec -e SQLCMDPASSWORD "$sql_id" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -h -1 -W -d BillingMigrationSmoke -Q "$query" | tr -d '[:space:]')"
+docker run --rm --network "$network_id" -e BILLING_MIGRATIONS_CONNECTION "$image"
+count_after="$(docker exec -e SQLCMDPASSWORD "$sql_id" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -h -1 -W -d BillingMigrationSmoke -Q "$query" | tr -d '[:space:]')"
+if [[ ! "$count_before" =~ ^[1-9][0-9]*$ || "$count_before" != "$count_after" ]]; then
+	echo "Migration history was missing or changed on an identical retry." >&2
+	exit 1
+fi
+echo "Migration bundle applied the initial schema and safely reran."

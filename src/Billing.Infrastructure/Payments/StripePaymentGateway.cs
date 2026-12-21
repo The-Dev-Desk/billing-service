@@ -11,6 +11,7 @@ namespace Billing.Infrastructure.Payments;
 /// <remarks>This adapter does not authorize users or persist operations; its callers must do both.</remarks>
 public sealed class StripePaymentGateway : IPaymentGateway
 {
+    private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(20);
     private readonly IStripeClient client;
 
     /// <summary>Creates a gateway using an explicitly configured Stripe client.</summary>
@@ -25,10 +26,12 @@ public sealed class StripePaymentGateway : IPaymentGateway
     public async Task<string> CreateCustomerAsync(Guid billingAccountId, Guid operationId, CancellationToken cancellationToken)
     {
         ValidateIdentifiers(billingAccountId, operationId);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProviderTimeout);
         var customer = await new CustomerService(client).CreateAsync(new CustomerCreateOptions
         {
             Metadata = OperationMetadata(billingAccountId, operationId)
-        }, Request("customer", billingAccountId, operationId), cancellationToken);
+        }, Request("customer", billingAccountId, operationId), timeout.Token);
 
         return RequireReference(customer.Id, "customer");
     }
@@ -45,6 +48,8 @@ public sealed class StripePaymentGateway : IPaymentGateway
             request.Items.Any(item => item is null || string.IsNullOrWhiteSpace(item.PriceReference) || item.Quantity <= 0))
             throw new ArgumentException("A checkout requires valid recurring prices and positive seat quantities.", nameof(request));
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProviderTimeout);
         var session = await new Checkout.SessionService(client).CreateAsync(new Checkout.SessionCreateOptions
         {
             Mode = "subscription",
@@ -62,7 +67,7 @@ public sealed class StripePaymentGateway : IPaymentGateway
                 Price = item.PriceReference,
                 Quantity = item.Quantity
             }).ToList()
-        }, Request("checkout", request.BillingAccountId, request.OperationId), cancellationToken);
+        }, Request("checkout", request.BillingAccountId, request.OperationId), timeout.Token);
 
         return Hosted(session.Id, session.Url);
     }
@@ -76,6 +81,8 @@ public sealed class StripePaymentGateway : IPaymentGateway
         RequireInput(portalConfigurationReference, nameof(portalConfigurationReference));
         ValidateUrl(returnUrl, nameof(returnUrl));
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProviderTimeout);
         var session = await new Portal.SessionService(client).CreateAsync(new Portal.SessionCreateOptions
         {
             Customer = customerReference,
@@ -90,7 +97,7 @@ public sealed class StripePaymentGateway : IPaymentGateway
                     Redirect = new Portal.SessionFlowDataAfterCompletionRedirectOptions { ReturnUrl = returnUrl.OriginalString }
                 }
             }
-        }, Request("portal", billingAccountId, operationId), cancellationToken);
+        }, Request("portal", billingAccountId, operationId), timeout.Token);
 
         return Hosted(session.Id, session.Url);
     }

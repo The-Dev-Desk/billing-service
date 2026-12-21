@@ -1398,6 +1398,35 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(0, gateway.CheckoutCalls);
     }
 
+    /// <summary>Keeps the appropriate operation fenced when a provider creation request times out.</summary>
+    /// <param name="customerTimeout">Whether the customer rather than the Checkout request times out.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Checkout_ProtectsTimedOutProviderCreation(bool customerTimeout)
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var gateway = new TestGateway { TimeoutCustomer = customerTimeout, TimeoutCheckout = !customerTimeout };
+        await using var factory = CreateFactory("Development", key, new TestAuthorizer(authority), true, gateway);
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        var body = new { items = new[] { new { organizationId = authority, moduleCode = "reports", seats = 1 } } };
+
+        using var first = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", body);
+        using var retry = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", body);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Equal(1, gateway.CustomerCalls);
+        Assert.Equal(customerTimeout ? 0 : 1, gateway.CheckoutCalls);
+    }
+
     /// <summary>Fails startup rather than using a live Stripe key in development.</summary>
     [Fact]
     public void Checkout_RejectsLiveStripeKeys()
@@ -2010,6 +2039,222 @@ public sealed class BillingAccountEndpointTests
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
 
+    /// <summary>Authorizes the original and desired allocations before a fenced submission and every replay.</summary>
+    [Fact]
+    public async Task ChangeSubmission_PreflightsAndReauthorizesExactReplay()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var authorizer = new TestAuthorizer(authority, target);
+        var gateway = new TestGateway { CheckoutPrefix = $"cs_test_{Guid.NewGuid():N}" };
+        var session = $"{gateway.CheckoutPrefix}1";
+        var subscription = $"sub_{Guid.NewGuid():N}";
+        var subscriptions = new TestSubscriptionReader { SubscriptionReference = subscription,
+            ItemsPage = new SubscriptionItemPage([new SubscriptionItemView("si_test_1", "price_reports", 2, null, null)], null, false) };
+        var validator = new TestPriceValidator();
+        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, subscriptionReader: subscriptions, priceValidator: validator);
+        using var client = Client(factory);
+        var token = Token(key);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        using var link = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/organizations", new { organizationId = target });
+        Assert.Equal(HttpStatusCode.NoContent, link.StatusCode);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        using var checkout = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", new
+        {
+            items = new[] { new { organizationId = authority, moduleCode = "reports", seats = 2 } }
+        });
+        Assert.Equal(HttpStatusCode.OK, checkout.StatusCode);
+        await using (var context = fixture.CreateContext())
+        {
+            var operation = await context.Set<ExternalOperationRecord>().SingleAsync(item => item.BillingAccountId == account.Id && item.Kind == (int)ExternalOperationKind.Checkout);
+            var eventId = $"evt_{Guid.NewGuid():N}";
+            var now = DateTimeOffset.UtcNow;
+            context.Set<StripeWebhookRecord>().Add(new StripeWebhookRecord
+            {
+                Reference = eventId, EventType = "checkout.session.completed", OccurredAt = now, ReceivedAt = now,
+                Payload = "{}", ProcessingState = "processed", ProcessedAt = now
+            });
+            context.Set<CheckoutCompletionRecord>().Add(new CheckoutCompletionRecord
+            {
+                SessionReference = session, BillingAccountId = account.Id, CustomerReference = gateway.CustomerReference,
+                SubscriptionReference = subscription, OperationId = operation.OperationId, RequestData = operation.RequestData,
+                RefreshedAt = now, LastEventReference = eventId, PaymentStatus = "unpaid"
+            });
+            await context.SaveChangesAsync();
+        }
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var customers = services.GetRequiredService<BillingCustomerAccess>();
+        var preparation = new SubscriptionChangePreparationService(customers, services.GetRequiredService<CheckoutProposalService>(),
+            services.GetRequiredService<ICheckoutComparisonReader>(), services.GetRequiredService<ISubscriptionReader>(),
+            services.GetRequiredService<ICheckoutPriceValidator>(), services.GetRequiredService<CheckoutCatalog>());
+        var journal = services.GetRequiredService<ISubscriptionChangeJournal>();
+        var submitter = new RecordingChangeSubmitter();
+        var coordinator = new SubscriptionChangeSubmissionCoordinator(services.GetRequiredService<ICheckoutCompletionReader>(), journal, submitter);
+        var submission = new AuthorizedSubscriptionChangeSubmission(customers, preparation,
+            services.GetRequiredService<SubscriptionChangeStatusService>(), journal, coordinator);
+        var changeId = Guid.NewGuid();
+        ModulePurchase[] desired = [new(authority, "reports", 2), new(target, "reports", 1)];
+        authorizer.DeniedOrganizations.Add(authority);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Clear();
+        authorizer.DeniedOrganizations.Add(target);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Clear();
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId,
+            [new ModulePurchase(Guid.NewGuid(), "reports", 1)], token, CancellationToken.None));
+        Assert.Null(await submission.SubmitAsync(account.Id, "cs_test_missing", changeId, desired, token, CancellationToken.None));
+        subscriptions.ItemsPage = subscriptions.ItemsPage with { Items = [new SubscriptionItemView("si_test_1", "price_reports", 3, null, null)] };
+        await Assert.ThrowsAsync<SubscriptionChangePreviewUnavailableException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        subscriptions.ItemsPage = subscriptions.ItemsPage with { Items = [new SubscriptionItemView("si_test_1", "price_reports", 2, null, null)] };
+        validator.Fail = true;
+        await Assert.ThrowsAsync<CheckoutPriceConfigurationException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        Assert.Equal(0, submitter.Calls);
+        Assert.Null(await journal.FindAsync(account.Id, changeId, CancellationToken.None));
+        validator.Fail = false;
+        submitter.Fail = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        var firstRequest = submitter.Request!.CanonicalData;
+        await using (var context = fixture.CreateContext())
+        {
+            var operation = await context.Set<SubscriptionChangeOperationRecord>().SingleAsync(item => item.BillingAccountId == account.Id && item.OperationId == changeId);
+            operation.LeaseExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            await context.SaveChangesAsync();
+        }
+        submitter.Fail = false;
+        authorizer.DeniedOrganizations.Add(target);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Clear();
+        subscriptions.ItemsPage = subscriptions.ItemsPage with { HasPendingUpdate = true, PendingUpdateExpiresAt = DateTimeOffset.UtcNow.AddHours(1) };
+        validator.Fail = true;
+        Assert.Equal(SubscriptionChangeClaimStatus.Submitted, await submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        Assert.Equal(2, submitter.Calls);
+        Assert.Equal(firstRequest, submitter.Request!.CanonicalData);
+        Assert.Equal(3, Assert.Single(submitter.Request!.Items).Quantity);
+        Assert.Equal(SubscriptionChangeClaimStatus.Submitted, await submission.SubmitAsync(account.Id, session, changeId, desired.Reverse(), token, CancellationToken.None));
+        Assert.Equal(2, submitter.Calls);
+        Assert.Equal(SubscriptionChangeClaimStatus.Conflict, await submission.SubmitAsync(account.Id, session, changeId,
+            [new ModulePurchase(authority, "reports", 2), new ModulePurchase(target, "reports", 2)], token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Add(target);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        authorizer.DeniedOrganizations.Clear();
+        authorizer.DeniedOrganizations.Add(authority);
+        await Assert.ThrowsAsync<BillingAccountAccessException>(() => submission.SubmitAsync(account.Id, session, changeId, desired, token, CancellationToken.None));
+        Assert.Equal(2, submitter.Calls);
+    }
+
+    /// <summary>Assigns only active users after checking payer and every proposed organization.</summary>
+    [Fact]
+    public async Task SeatAssignments_CheckAuthorityMembershipCapacityAndRemoval()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var user = Guid.NewGuid();
+        var authorizer = new TestAuthorizer(authority, target);
+        var members = new TestMemberVerifier();
+        var gateway = new TestGateway { CheckoutPrefix = $"cs_test_{Guid.NewGuid():N}" };
+        var session = $"{gateway.CheckoutPrefix}1";
+        var settings = new Dictionary<string, string?> { ["Billing:SeatAssignments:Enabled"] = "true" };
+        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, overrides: settings)
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IOrganizationMemberVerifier>();
+                services.AddSingleton<IOrganizationMemberVerifier>(members);
+            }));
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        using var link = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/organizations", new { organizationId = target });
+        Assert.Equal(HttpStatusCode.NoContent, link.StatusCode);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        using var checkout = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", new
+        {
+            items = new[] { new { organizationId = target, moduleCode = "reports", seats = 1 } }
+        });
+        Assert.Equal(HttpStatusCode.OK, checkout.StatusCode);
+        await using (var context = fixture.CreateContext())
+        {
+            var operation = await context.Set<ExternalOperationRecord>().SingleAsync(item => item.BillingAccountId == account.Id && item.Kind == (int)ExternalOperationKind.Checkout);
+            var eventId = $"evt_{Guid.NewGuid():N}";
+            var now = DateTimeOffset.UtcNow;
+            context.Set<StripeWebhookRecord>().Add(new StripeWebhookRecord
+            {
+                Reference = eventId, EventType = "checkout.session.completed", OccurredAt = now, ReceivedAt = now,
+                Payload = "{}", ProcessingState = "processed", ProcessedAt = now
+            });
+            context.Set<CheckoutCompletionRecord>().Add(new CheckoutCompletionRecord
+            {
+                SessionReference = session, BillingAccountId = account.Id, CustomerReference = gateway.CustomerReference,
+                SubscriptionReference = $"sub_{Guid.NewGuid():N}", OperationId = operation.OperationId, RequestData = operation.RequestData,
+                RefreshedAt = now, LastEventReference = eventId, PaymentStatus = "unpaid"
+            });
+            await context.SaveChangesAsync();
+        }
+        var path = $"/v1/billing-accounts/{account.Id:D}/checkout/completions/{session}/assignments";
+        var query = $"?organizationId={target:D}&moduleCode=reports";
+        members.Allowed = false;
+        using var inactive = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, inactive.StatusCode);
+        Assert.Equal("no-store", inactive.Headers.CacheControl?.ToString());
+        members.Allowed = true;
+        using var assign = await client.PutAsync($"{path}/{user:D}{query}", null);
+        using var replay = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NoContent, assign.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+        using var full = await client.PutAsync($"{path}/{Guid.NewGuid():D}{query}", null);
+        Assert.Equal(HttpStatusCode.Conflict, full.StatusCode);
+        using var list = await client.GetAsync(path + query);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.Equal("no-store", list.Headers.CacheControl?.ToString());
+        Assert.Equal(user, Assert.Single((await list.Content.ReadFromJsonAsync<SeatAssignmentPage>())!.UserIds));
+        authorizer.DeniedOrganizations.Add(target);
+        using var denied = await client.GetAsync(path + query);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        authorizer.DeniedOrganizations.Clear();
+        members.Allowed = false;
+        using var remove = await client.DeleteAsync($"{path}/{user:D}{query}");
+        Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+        using var invalid = await client.GetAsync($"{path}?organizationId={Guid.Empty:D}&moduleCode=reports");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key, includeMfa: false));
+        using var noMfa = await client.GetAsync(path + query);
+        Assert.Equal(HttpStatusCode.Forbidden, noMfa.StatusCode);
+    }
+
+    /// <summary>Requires explicit Development payer and Checkout configuration for assignment routes.</summary>
+    [Fact]
+    public async Task SeatAssignments_RequireOptInAndDevelopmentDependencies()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var gateway = new TestGateway();
+        var path = $"/v1/billing-accounts/{Guid.NewGuid():D}/checkout/completions/cs_test_1/assignments?organizationId={Guid.NewGuid():D}&moduleCode=reports";
+        await using var disabled = CreateFactory("Development", key, new TestAuthorizer(), true, gateway);
+        using var client = Client(disabled);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var response = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var settings = new Dictionary<string, string?> { ["Billing:SeatAssignments:Enabled"] = "true" };
+        using var missingCheckout = CreateFactory("Development", key, new TestAuthorizer(), gateway: gateway, overrides: settings);
+        Assert.Throws<InvalidOperationException>(() => missingCheckout.CreateClient());
+        using var production = CreateFactory("Production", key, new TestAuthorizer(), true, gateway, overrides: settings);
+        Assert.Throws<InvalidOperationException>(() => production.CreateClient());
+        using var live = CreateFactory("Development", key, new TestAuthorizer(), true, gateway, stripeKey: "sk_live_not_a_real_key", overrides: settings);
+        Assert.Throws<InvalidOperationException>(() => live.CreateClient());
+        settings["Billing:Accounts:Enabled"] = "false";
+        using var missingAccounts = CreateFactory("Development", key, new TestAuthorizer(), true, gateway, overrides: settings);
+        Assert.Throws<InvalidOperationException>(() => missingAccounts.CreateClient());
+    }
+
     private WebApplicationFactory<Program> CreateFactory(string environment, SecurityKey key, TestAuthorizer authorizer,
         bool checkoutEnabled = false, IPaymentGateway? gateway = null, string stripeKey = "sk_test_fake",
         IReadOnlyDictionary<string, string?>? overrides = null, ISubscriptionReader? subscriptionReader = null,
@@ -2167,6 +2412,29 @@ public sealed class BillingAccountEndpointTests
         }
     }
 
+    private sealed class RecordingChangeSubmitter : ISubscriptionChangeSubmitter
+    {
+        public int Calls { get; private set; }
+        public bool Fail { get; set; }
+        public StripeSubscriptionChangeSubmission? Request { get; private set; }
+
+        public Task<SubscriptionChangeAcknowledgement> SubmitAsync(StripeSubscriptionChangeSubmission request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Request = request;
+            if (Fail)
+                throw new InvalidOperationException("Provider submission failed.");
+            return Task.FromResult(new SubscriptionChangeAcknowledgement(false, null, false, null));
+        }
+    }
+
+    private sealed class TestMemberVerifier : IOrganizationMemberVerifier
+    {
+        public bool Allowed { get; set; }
+        public Task<bool> IsActiveMemberAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken) =>
+            Task.FromResult(Allowed);
+    }
+
     private sealed class TestAuthorizer(params Guid[] allowed) : IOrganizationBillingAuthorizer
     {
         public List<string> SeenTokens { get; } = [];
@@ -2307,6 +2575,8 @@ public sealed class BillingAccountEndpointTests
         public string? PortalConfiguration { get; private set; }
         public Uri? PortalReturnUrl { get; private set; }
         public bool FailCustomer { get; init; }
+        public bool TimeoutCustomer { get; init; }
+        public bool TimeoutCheckout { get; init; }
         public CheckoutRequest? LastCheckout { get; private set; }
 
         public Task<string> CreateCustomerAsync(Guid billingAccountId, Guid operationId, CancellationToken cancellationToken)
@@ -2314,6 +2584,8 @@ public sealed class BillingAccountEndpointTests
             CustomerCalls++;
             if (FailCustomer)
                 throw new Stripe.StripeException("Test provider failure.");
+            if (TimeoutCustomer)
+                throw new OperationCanceledException("Test provider timeout.");
             return Task.FromResult(CustomerReference);
         }
 
@@ -2321,6 +2593,8 @@ public sealed class BillingAccountEndpointTests
         {
             CheckoutCalls++;
             LastCheckout = request;
+            if (TimeoutCheckout)
+                throw new OperationCanceledException("Test provider timeout.");
             return Task.FromResult(new HostedSession($"{CheckoutPrefix}{CheckoutCalls}", new Uri("https://checkout.stripe.com/c/pay/test")));
         }
 
