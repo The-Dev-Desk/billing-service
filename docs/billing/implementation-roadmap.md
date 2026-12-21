@@ -43,8 +43,11 @@ backward compatibility: the service has not been deployed.
   sandbox had no Stripe v1 webhook endpoints or v2 event destinations when
   inspected; forwarding or a new destination is still needed for delivery.
 - A real Checkout payment and a complete portal lifecycle have not been
-  verified. Subscription changes, seat enforcement, and entitlement handling are
-  not implemented. Routes remain Development-only and test-mode-only.
+  verified. A provider-only sandbox test confirmed that creating a restricted
+  cancellation session leaves a synthetic subscription unchanged; it did not
+  exercise the hosted customer action or Billing authorization. Subscription
+  changes, seat enforcement, and entitlement handling are not implemented.
+  Routes remain Development-only and test-mode-only.
 - As an initial phase 6 hardening step, Identity's tenant and owner checks now
   share a 15-second deadline that also covers reading the response body. Tests
   cover stalled responses and caller cancellation. This does not resolve the
@@ -130,6 +133,10 @@ backward compatibility: the service has not been deployed.
   state, managed identities and Key Vault, and GitHub Actions OIDC with protected
   deployment environments. Database migration is a separately approved workflow.
   Treat those files as patterns, not proof that Billing infrastructure is deployed.
+- An optional, manual Terraform migration job uses a separate managed identity,
+  an ACR digest, one replica, and no automatic retries. SQL user provisioning,
+  execution approvals, a migration workflow, and real Azure validation remain
+  outstanding; the job is disabled by default and has not run in Azure.
 - [Pull request #3](https://github.com/The-Dev-Desk/billing-service/pull/3)
   added a container CI build and smoke test. Terraform, Azure deployment, and
   the rest of phase 7 remain incomplete.

@@ -322,6 +322,30 @@ is not an atomic guarantee for a later portal action. Entitlement changes,
 auditing, customer communications, and production-safe cancellation policy
 enforcement are not implemented. Do not use this flow for real customers.
 
+An opt-in sandbox integration test verifies that the Stripe gateway rejects a
+different customer, creates a cancellation deep link, and leaves the synthetic
+subscription active and unscheduled for cancellation when the link is not
+opened. It does not exercise Billing authorization, a hosted customer action,
+webhook delivery, or entitlement changes. The test creates a dedicated portal
+configuration and attempts to deactivate it and delete its synthetic customer
+even on failure. Stripe retains the inactive configuration and may retain test
+invoices or other artifacts. A customer or configuration creation or cleanup
+failure includes a random probe marker for locating the test resources; do not
+remove unrelated resources. Provider failures report a fixed, non-sensitive
+category rather than the provider response. Sandbox tests in this test process
+run serially; other processes can still use the sandbox concurrently.
+
+To run it in a dedicated sandbox, set `BILLING_STRIPE_SANDBOX_TESTS=true`,
+`BILLING_STRIPE_SANDBOX_KEY` to a full test secret key, and
+`BILLING_STRIPE_SANDBOX_PRICE_ONE` to a compatible recurring licensed test
+price through a trusted process-level method. Never put the key in shell
+history, source, logs, screenshots, or chat. Verify that the test passes
+rather than skips, and unset the variables afterward:
+
+```powershell
+dotnet test .\tests\Billing.IntegrationTests\Billing.IntegrationTests.csproj --filter "FullyQualifiedName~StripeCancellationPortalSandboxTests"
+```
+
 For read-only test-mode subscription queries, enable payer routes, configure a
 Stripe test key, and set `Billing:Subscriptions:Enabled=true`. An authorized
 payer owner can call `GET /v1/billing-accounts/{accountId}/subscriptions`.
@@ -849,9 +873,26 @@ must identify the same registry, configured for registry-level RBAC.
 
 The API uses a dedicated managed identity with registry-scoped `AcrPull` and a
 digest-pinned image. It runs in Production with account, webhook, and worker
-features explicitly disabled; `/health` is liveness only. No database access,
-secrets, migrations, public API routing, alerts, or deployment automation are
-wired. This is not a functional Billing deployment or a production release.
+features explicitly disabled; `/health` is liveness only. No API database access,
+secrets, public API routing, alerts, or deployment automation are wired. This is
+not a functional Billing deployment or a production release.
+
+The manual **Publish development images** workflow can publish the API and
+migration images to GitHub Container Registry, but it does not deploy them or
+run a migration. Before dispatching it from the current `main` commit, configure
+the `development-image-publish` GitHub environment to restrict deployments to
+protected branches and require at least one reviewer who cannot self-approve.
+The workflow requires `PUBLISH` confirmation and successful latest main-branch
+CI, migration-image, and Terraform checks for that commit. It rebuilds both
+images, tests those exact images, scans for fixable high and critical issues,
+then publishes them and reports immutable digests in the job summary. If main
+moves during validation, dispatch again. A failure during publication may leave
+one image in the registry; a failed run is not an approved image pair. Review
+package access, retention, and current GitHub Container Registry charges before
+use. Required reviewers may be unavailable for private repositories on some
+GitHub plans; verify [environment protection availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+before relying on this workflow. No registry or Azure deployment is performed
+by local tests.
 
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or
@@ -887,6 +928,46 @@ terraform -chdir=infra\terraform test
 The Terraform tests use mocked providers and do not verify Azure permissions,
 network reachability, image availability, database recovery, or a real deployment.
 The separate CI workflow runs the same checks without Azure credentials.
+
+### Optional manual migration job
+
+The optional `migration_job` Terraform input defaults to `null`. When explicitly
+configured, it defines a manual Container Apps job, a separate user-assigned
+identity, and a registry-scoped `AcrPull` assignment. It does **not** create a
+SQL user, grant database permissions, start a migration, or approve a release.
+The job has one replica, no automatic retries, and no command overrides. The
+SQL connection uses the migration identity, encryption, and the Billing database;
+its public-cloud SQL hostname is derived from `sql_server_id`. Private networking
+must resolve and route that hostname correctly. A simple database name without
+connection-string delimiters is required when the job is enabled.
+
+Only after reviewing costs and obtaining approval, supply values in an
+uncommitted, access-controlled variable file using this shape:
+
+```hcl
+migration_job = {
+  name          = "billing-migrate"
+  identity_name = "billing-migration-identity"
+  image         = "<your-registry>.azurecr.io/billing/migrate@sha256:<verified-64-character-digest>"
+}
+```
+
+Before enabling it, ensure the exact reviewed migration image is available in
+the configured ACR and verify its digest and source revision. The separate image
+publication process does not automatically copy images to ACR. Review the plan,
+the migration, SQL networking and Entra configuration, then provision the
+identity's database user and only the permissions needed by the reviewed
+migration. Keep those permissions separate from the API identity and restrict
+who can change or start the job. Before every execution, independently confirm a
+restorable backup, the job configuration and image, and that no other migration
+is running. Use an explicitly approved operator procedure; no approval-gated
+migration workflow is provided yet. Inspect a failed or uncertain execution
+before retrying, and verify the resulting database schema afterward.
+
+The Terraform tests are mocked. Neither managed-identity SQL authentication nor
+the job, its permissions, networking, registry access, or migration execution
+has been verified in Azure. The resource can incur Container Apps, registry,
+SQL, networking, and monitoring charges when provisioned or run.
 
 ## Documentation site
 
