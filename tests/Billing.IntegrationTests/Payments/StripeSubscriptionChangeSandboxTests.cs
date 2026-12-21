@@ -18,6 +18,7 @@ public sealed class StripeSandboxFactAttribute : FactAttribute
 }
 
 /// <summary>Verifies the unexposed change submitter against an explicitly configured Stripe sandbox.</summary>
+[Collection("StripeSandbox")]
 public sealed class StripeSubscriptionChangeSandboxTests
 {
     /// <summary>Exercises paid, declined, and recovered test-mode subscription changes using a synthetic customer.</summary>

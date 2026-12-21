@@ -8,6 +8,7 @@ using static Billing.IntegrationTests.Payments.StripeSandboxTestSupport;
 namespace Billing.IntegrationTests.Payments;
 
 /// <summary>Verifies the cancellation gateway using isolated Stripe test-mode resources.</summary>
+[Collection("StripeSandbox")]
 public sealed class StripeCancellationPortalSandboxTests
 {
     /// <summary>Creates a restricted portal session without cancelling the synthetic subscription.</summary>

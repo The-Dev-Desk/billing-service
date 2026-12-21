@@ -331,7 +331,9 @@ configuration and attempts to deactivate it and delete its synthetic customer
 even on failure. Stripe retains the inactive configuration and may retain test
 invoices or other artifacts. A customer or configuration creation or cleanup
 failure includes a random probe marker for locating the test resources; do not
-remove unrelated resources.
+remove unrelated resources. Provider failures report a fixed, non-sensitive
+category rather than the provider response. Sandbox tests in this test process
+run serially; other processes can still use the sandbox concurrently.
 
 To run it in a dedicated sandbox, set `BILLING_STRIPE_SANDBOX_TESTS=true`,
 `BILLING_STRIPE_SANDBOX_KEY` to a full test secret key, and

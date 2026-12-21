@@ -25,7 +25,17 @@ internal static class StripeSandboxTestSupport
         }
         catch (Exception exception) when (exception is StripeException or HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
         {
-            throw new InvalidOperationException($"Stripe sandbox test failed during {stage}; inspect the sandbox without exposing provider responses.");
+            var category = exception switch
+            {
+                StripeException stripe when (int)stripe.HttpStatusCode == 429 => "provider-rate-limited",
+                StripeException stripe when (int)stripe.HttpStatusCode == 0 || (int)stripe.HttpStatusCode >= 500 => "provider-unavailable",
+                StripeException => "provider-rejected",
+                HttpRequestException => "network-error",
+                JsonException => "invalid-json",
+                OperationCanceledException => "timeout-or-cancellation",
+                _ => "invalid-provider-state"
+            };
+            throw new InvalidOperationException($"Stripe sandbox test failed during {stage} ({category}); inspect the sandbox without exposing provider responses.");
         }
     }
 }
