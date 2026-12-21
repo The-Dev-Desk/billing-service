@@ -812,9 +812,9 @@ must identify the same registry, configured for registry-level RBAC.
 
 The API uses a dedicated managed identity with registry-scoped `AcrPull` and a
 digest-pinned image. It runs in Production with account, webhook, and worker
-features explicitly disabled; `/health` is liveness only. No database access,
-secrets, migrations, public API routing, alerts, or deployment automation are
-wired. This is not a functional Billing deployment or a production release.
+features explicitly disabled; `/health` is liveness only. No API database access,
+secrets, public API routing, alerts, or deployment automation are wired. This is
+not a functional Billing deployment or a production release.
 
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or
@@ -853,6 +853,46 @@ terraform -chdir=infra\terraform test
 The Terraform tests use mocked providers and do not verify Azure permissions,
 network reachability, image availability, database recovery, or a real deployment.
 The separate CI workflow runs the same checks without Azure credentials.
+
+### Optional manual migration job
+
+The optional `migration_job` Terraform input defaults to `null`. When explicitly
+configured, it defines a manual Container Apps job, a separate user-assigned
+identity, and a registry-scoped `AcrPull` assignment. It does **not** create a
+SQL user, grant database permissions, start a migration, or approve a release.
+The job has one replica, no automatic retries, and no command overrides. The
+SQL connection uses the migration identity, encryption, and the Billing database;
+its public-cloud SQL hostname is derived from `sql_server_id`. Private networking
+must resolve and route that hostname correctly. A simple database name without
+connection-string delimiters is required when the job is enabled.
+
+Only after reviewing costs and obtaining approval, supply values in an
+uncommitted, access-controlled variable file using this shape:
+
+```hcl
+migration_job = {
+  name          = "billing-migrate"
+  identity_name = "billing-migration-identity"
+  image         = "<your-registry>.azurecr.io/billing/migrate@sha256:<verified-64-character-digest>"
+}
+```
+
+Before enabling it, ensure the exact reviewed migration image is available in
+the configured ACR and verify its digest and source revision. The separate image
+publication process does not automatically copy images to ACR. Review the plan,
+the migration, SQL networking and Entra configuration, then provision the
+identity's database user and only the permissions needed by the reviewed
+migration. Keep those permissions separate from the API identity and restrict
+who can change or start the job. Before every execution, independently confirm a
+restorable backup, the job configuration and image, and that no other migration
+is running. Use an explicitly approved operator procedure; no approval-gated
+migration workflow is provided yet. Inspect a failed or uncertain execution
+before retrying, and verify the resulting database schema afterward.
+
+The Terraform tests are mocked. Neither managed-identity SQL authentication nor
+the job, its permissions, networking, registry access, or migration execution
+has been verified in Azure. The resource can incur Container Apps, registry,
+SQL, networking, and monitoring charges when provisioned or run.
 
 ## Documentation site
 
