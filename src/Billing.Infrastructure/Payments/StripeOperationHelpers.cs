@@ -6,6 +6,17 @@ namespace Billing.Infrastructure.Payments;
 /// <summary>Provides shared validation and request helpers for Stripe operations.</summary>
 internal static class StripeOperationHelpers
 {
+    /// <summary>Requires a configured Stripe test-mode secret or restricted key.</summary>
+    /// <param name="client">The configured Stripe client.</param>
+    internal static void RequireTestClient(IStripeClient client)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        var key = client.ApiKey;
+        if (string.IsNullOrWhiteSpace(key) || key.Length <= 8 || key.Any(char.IsWhiteSpace) ||
+            !(key.StartsWith("sk_test_", StringComparison.Ordinal) || key.StartsWith("rk_test_", StringComparison.Ordinal)))
+            throw new InvalidOperationException("This Stripe operation requires a test-mode key.");
+    }
+
     /// <summary>Validates the local account and operation identifiers.</summary>
     /// <param name="accountId">The local billing account identifier.</param>
     /// <param name="operationId">The operation identifier.</param>

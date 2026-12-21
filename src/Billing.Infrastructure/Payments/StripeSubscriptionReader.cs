@@ -81,7 +81,10 @@ public sealed class StripeSubscriptionReader : ISubscriptionReader
         return new SubscriptionItemPage(items, hasMore ? items[^1].Reference : null, pending, expiresAt);
     }
 
-    private static SubscriptionView Map(Subscription subscription)
+    /// <summary>Validates and maps a provider subscription without deriving access.</summary>
+    /// <param name="subscription">The Stripe subscription.</param>
+    /// <returns>The provider subscription observation.</returns>
+    internal static SubscriptionView Map(Subscription subscription)
     {
         if (!SubscriptionQueryService.IsValidCursor(subscription.Id) || subscription.Id is null ||
             string.IsNullOrWhiteSpace(subscription.Status) || subscription.Items?.Data is null)

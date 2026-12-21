@@ -10,9 +10,10 @@ public interface ISeatAssignmentStore
     /// <param name="organizationId">The linked organization.</param>
     /// <param name="moduleCode">The application module code.</param>
     /// <param name="userId">The Identity user identifier.</param>
+    /// <param name="membershipId">The observed active Identity membership identifier.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The assignment outcome.</returns>
-    Task<SeatAssignmentResult> AssignAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid userId,
+    Task<SeatAssignmentResult> AssignAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid userId, Guid membershipId,
         CancellationToken cancellationToken);
 
     /// <summary>Removes an assignment if it exists.</summary>

@@ -379,6 +379,9 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("BillingAccountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("MembershipId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("SessionReference", "OrganizationId", "ModuleCode", "UserId");
 
                     b.HasIndex("BillingAccountId", "OrganizationId");
@@ -388,6 +391,8 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.ToTable("SeatAssignments", null, t =>
                         {
                             t.HasCheckConstraint("CK_SeatAssignments_BillingAccountId_NotEmpty", "[BillingAccountId] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_SeatAssignments_MembershipId_NotEmpty", "[MembershipId] <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("CK_SeatAssignments_ModuleCode_Trimmed", "LEN([ModuleCode]) > 0 AND DATALENGTH([ModuleCode]) = DATALENGTH(LTRIM(RTRIM([ModuleCode])))");
 

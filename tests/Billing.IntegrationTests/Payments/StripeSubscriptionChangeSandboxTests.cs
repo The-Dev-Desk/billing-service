@@ -80,6 +80,13 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.NotNull(original.LatestInvoiceId);
             var originalItem = Assert.Single(original.Items.Data);
             Assert.True(string.Equals(firstPrice, originalItem.Price.Id, StringComparison.Ordinal));
+            var billingState = await ProviderAsync(() => new StripeSeatBillingStateSource(client)
+                .GetAsync(customer.Id, original.Id, token), "subscription billing state lookup");
+            Assert.Equal("active", billingState.Subscription.Status);
+            Assert.NotNull(billingState.LatestInvoice);
+            Assert.Equal("paid", billingState.LatestInvoice.Status);
+            var matchesLatestInvoice = string.Equals(original.LatestInvoiceId, billingState.LatestInvoice.Reference, StringComparison.Ordinal);
+            Assert.True(matchesLatestInvoice, "The observed invoice was not the subscription's latest invoice.");
 
             var accountId = Guid.NewGuid();
             var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,

@@ -479,7 +479,9 @@ to list up to 20 assigned user IDs, with a nullable `nextCursor`; supply it as
 and DELETE are idempotent. The caller must currently own the payer and every
 organization in the original proposal, and those organizations must remain
 linked. PUT also asks Identity for an active tenant membership and requires the
-caller to have Identity's tenant user-read permission. An unavailable or
+caller to have Identity's tenant user-read and membership-read permissions. The
+record includes the observed Identity membership ID; a later explicit PUT can
+rebind the same user to a new membership. An unavailable or
 unauthorized proposal or member returns 404; the original proposal's seat limit
 returns 409 when full. Removing an assignment does not require the user to
 remain active. Responses are not cached.
@@ -491,6 +493,11 @@ access, and must not be used to grant access. Identity checks and Billing writes
 are not atomic; pagination is not a snapshot. Later subscription changes and
 revocation are not synchronized. Authoritative capacity, access decisions, and
 revocation remain unimplemented; do not enable this feature in production.
+
+The membership-binding migration refuses to run if proposal assignments already
+exist, because it cannot safely infer their Identity membership IDs. Review and
+explicitly resolve those development records before retrying; the migration does
+not delete or silently convert them.
 
 An authorized caller can also request
 `GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/quantity-comparison`.

@@ -54,10 +54,24 @@ backward compatibility: the service has not been deployed.
   monitoring, and production readiness remain outstanding.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
-  competing writes; Identity membership is checked on assignment. This is not
+	competing writes; Identity membership is checked and its identifier recorded
+  on assignment. The new migration refuses existing assignments rather than
+  inventing membership identifiers or deleting records. This is not
   an entitlement or paid capacity: payment, later Stripe changes, membership
   revocation, and cross-service authorization races remain unresolved. Do not
   use it for access decisions. Phase 3 remains incomplete.
+- An unregistered test-mode provider reader retrieves an owned subscription and
+  its expanded latest invoice. A synthetic sandbox subscription returned a paid
+  invoice through that reader; this point-in-time observation does not prove
+  paid capacity for an allocation or establish continuing access. Current
+  allocations, membership revocation, and subscription-change reconciliation
+  still need a coordinated design before an access endpoint can be exposed.
+- An unregistered Identity reader can resolve the authenticated user's active
+  organization membership and local user identifier through Identity's existing
+  current-user endpoints. Both requests share a bounded deadline. These separate
+  reads are not atomic, do not synchronize revocations, and do not grant access;
+  an enforceable seat workflow still needs a current allocation and a policy for
+  cross-service state changes.
 - An unregistered submission coordinator now connects the canonical change
   request, durable lease, and provider adapter. A failed or uncertain provider
   call retains the fence; a recorded response is not proof of application or

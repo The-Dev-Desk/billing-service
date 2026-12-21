@@ -7,7 +7,8 @@ namespace Billing.Infrastructure.Identity;
 
 /// <summary>Consults Identity for current organization ownership and tenant access.</summary>
 /// <remarks>Identity must enforce its tenant MFA policy. This does not authorize a shared billing account.</remarks>
-public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBillingAuthorizer, IOrganizationMemberVerifier, IDisposable
+public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBillingAuthorizer, IOrganizationMemberVerifier,
+    ICurrentOrganizationMembershipReader, IDisposable
 {
     private const int MaximumResponseBytes = 16384;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -78,7 +79,7 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     }
 
     /// <inheritdoc />
-    public async Task<bool> IsActiveMemberAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken)
+    public async Task<Guid?> FindActiveMembershipIdAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken)
     {
         if (organizationId == Guid.Empty || userId == Guid.Empty)
             throw new ArgumentException("Organization and user identifiers are required.");
@@ -89,11 +90,59 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
         request.Headers.Add("X-Tenant-Id", organizationId.ToString("D"));
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (!RequireSuccessOrDeny(response))
-            return false;
+            return null;
         var user = await ReadAsync<TenantUser>(response, timeout.Token);
         if (user.Id != userId || user.Status is not ("active" or "disabled") || user.Version is null or < 0)
             throw new InvalidDataException("Identity returned an invalid tenant user response.");
-        return user.Status == "active";
+        if (user.Status != "active")
+            return null;
+
+        using var membershipRequest = Request($"v1/memberships?userId={userId:D}", accessToken);
+        membershipRequest.Headers.Add("X-Tenant-Id", organizationId.ToString("D"));
+        using var membershipResponse = await client.SendAsync(membershipRequest, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (!RequireSuccessOrDeny(membershipResponse))
+            return null;
+        var page = await ReadAsync<TenantMembershipPage>(membershipResponse, timeout.Token);
+        if (page.Items is null || page.Items.Length > 1 || page.NextCursor.ValueKind != JsonValueKind.Null)
+            throw new InvalidDataException("Identity returned an invalid membership page.");
+        if (page.Items.Length == 0)
+            return null;
+        var membership = page.Items[0];
+        if (membership is null || membership.Id == Guid.Empty || membership.UserId != userId ||
+            membership.IsActive is null || membership.Version is null or < 0 || string.IsNullOrWhiteSpace(membership.Role))
+            throw new InvalidDataException("Identity returned an invalid membership response.");
+        if (!membership.IsActive.Value)
+            return null;
+        if (membership.Version != user.Version)
+            throw new InvalidDataException("Identity membership changed during verification.");
+        return membership.Id;
+    }
+
+    /// <inheritdoc />
+    public async Task<CurrentOrganizationMembership?> FindAsync(Guid organizationId, string accessToken, CancellationToken cancellationToken)
+    {
+        if (organizationId == Guid.Empty)
+            throw new ArgumentException("An organization identifier is required.", nameof(organizationId));
+        ValidateToken(accessToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(requestTimeout);
+        using var organizationRequest = Request($"v1/me/organizations/{organizationId:D}", accessToken);
+        using var organizationResponse = await client.SendAsync(organizationRequest, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (!RequireSuccessOrDeny(organizationResponse))
+            return null;
+        var organization = await ReadAsync<CurrentMembershipOrganization>(organizationResponse, timeout.Token);
+        if (organization.Id != organizationId || organization.MembershipId == Guid.Empty || organization.MembershipVersion is null or < 0 ||
+            string.IsNullOrWhiteSpace(organization.Role))
+            throw new InvalidDataException("Identity returned an invalid current membership response.");
+
+        using var userRequest = Request("v1/me", accessToken);
+        using var userResponse = await client.SendAsync(userRequest, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (!RequireSuccessOrDeny(userResponse))
+            return null;
+        var user = await ReadAsync<CurrentUser>(userResponse, timeout.Token);
+        if (user.Id == Guid.Empty)
+            throw new InvalidDataException("Identity returned an invalid current user response.");
+        return new CurrentOrganizationMembership(user.Id, organizationId, organization.MembershipId, organization.MembershipVersion.Value);
     }
 
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken) where T : class
@@ -149,5 +198,9 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     }
 
     private sealed record CurrentOrganization(Guid Id, string? Role);
+    private sealed record CurrentMembershipOrganization(Guid Id, Guid MembershipId, string? Role, long? MembershipVersion);
+    private sealed record CurrentUser(Guid Id);
     private sealed record TenantUser(Guid Id, string? Status, long? Version);
+    private sealed record TenantMembershipPage(TenantMembership?[]? Items, JsonElement NextCursor);
+    private sealed record TenantMembership(Guid Id, Guid UserId, string? Role, bool? IsActive, long? Version);
 }

@@ -44,9 +44,10 @@ public sealed class SeatAssignmentService
         Validate(accountId, sessionReference, organizationId, moduleCode, userId);
         if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
             return null;
-        if (!await members.IsActiveMemberAsync(organizationId, userId, accessToken, cancellationToken))
+        var membershipId = await members.FindActiveMembershipIdAsync(organizationId, userId, accessToken, cancellationToken);
+        if (membershipId is null || membershipId == Guid.Empty)
             throw new BillingAccountAccessException();
-        return await assignments.AssignAsync(accountId, sessionReference, organizationId, moduleCode, userId, cancellationToken);
+        return await assignments.AssignAsync(accountId, sessionReference, organizationId, moduleCode, userId, membershipId.Value, cancellationToken);
     }
 
     /// <summary>Removes an assignment without requiring the target user to remain active.</summary>

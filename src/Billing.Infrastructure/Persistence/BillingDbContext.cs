@@ -144,6 +144,7 @@ public sealed class BillingDbContext : DbContext
             table.HasCheckConstraint("CK_SeatAssignments_BillingAccountId_NotEmpty", "[BillingAccountId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_SeatAssignments_OrganizationId_NotEmpty", "[OrganizationId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_SeatAssignments_UserId_NotEmpty", "[UserId] <> '00000000-0000-0000-0000-000000000000'");
+            table.HasCheckConstraint("CK_SeatAssignments_MembershipId_NotEmpty", "[MembershipId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_SeatAssignments_ModuleCode_Trimmed", "LEN([ModuleCode]) > 0 AND DATALENGTH([ModuleCode]) = DATALENGTH(LTRIM(RTRIM([ModuleCode])))");
         });
         assignments.HasKey(item => new { item.SessionReference, item.OrganizationId, item.ModuleCode, item.UserId });

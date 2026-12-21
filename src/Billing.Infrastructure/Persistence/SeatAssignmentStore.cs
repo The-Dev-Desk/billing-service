@@ -19,10 +19,12 @@ public sealed class SeatAssignmentStore : ISeatAssignmentStore
     }
 
     /// <inheritdoc />
-    public async Task<SeatAssignmentResult> AssignAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid userId,
+    public async Task<SeatAssignmentResult> AssignAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid userId, Guid membershipId,
         CancellationToken cancellationToken)
     {
         Validate(accountId, sessionReference, organizationId, moduleCode, userId);
+        if (membershipId == Guid.Empty)
+            throw new ArgumentException("A membership identifier is required.", nameof(membershipId));
         await using var context = await contexts.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
         var completion = await LockCompletionAsync(context, accountId, sessionReference, cancellationToken);
@@ -32,8 +34,15 @@ public sealed class SeatAssignmentStore : ISeatAssignmentStore
 
         var query = context.Set<SeatAssignmentRecord>().Where(item => item.SessionReference == sessionReference &&
             item.OrganizationId == organizationId && item.ModuleCode == moduleCode);
-        if (await query.AnyAsync(item => item.UserId == userId, cancellationToken))
+        var existing = await query.SingleOrDefaultAsync(item => item.UserId == userId, cancellationToken);
+        if (existing is not null)
         {
+            if (existing.MembershipId != membershipId)
+            {
+                existing.MembershipId = membershipId;
+                existing.AssignedAt = clock.GetUtcNow();
+                await context.SaveChangesAsync(cancellationToken);
+            }
             await transaction.CommitAsync(cancellationToken);
             return SeatAssignmentResult.AlreadyAssigned;
         }
@@ -45,7 +54,7 @@ public sealed class SeatAssignmentStore : ISeatAssignmentStore
         context.Set<SeatAssignmentRecord>().Add(new SeatAssignmentRecord
         {
             BillingAccountId = accountId, SessionReference = sessionReference, OrganizationId = organizationId,
-            ModuleCode = moduleCode, UserId = userId, AssignedAt = clock.GetUtcNow()
+            ModuleCode = moduleCode, UserId = userId, MembershipId = membershipId, AssignedAt = clock.GetUtcNow()
         });
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

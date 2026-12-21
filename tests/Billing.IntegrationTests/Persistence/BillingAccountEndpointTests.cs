@@ -2157,8 +2157,9 @@ public sealed class BillingAccountEndpointTests
         var authority = Guid.NewGuid();
         var target = Guid.NewGuid();
         var user = Guid.NewGuid();
+        var membershipId = Guid.NewGuid();
         var authorizer = new TestAuthorizer(authority, target);
-        var members = new TestMemberVerifier();
+        var members = new TestMemberVerifier { MembershipId = membershipId };
         var gateway = new TestGateway { CheckoutPrefix = $"cs_test_{Guid.NewGuid():N}" };
         var session = $"{gateway.CheckoutPrefix}1";
         var settings = new Dictionary<string, string?> { ["Billing:SeatAssignments:Enabled"] = "true" };
@@ -2210,6 +2211,13 @@ public sealed class BillingAccountEndpointTests
         using var replay = await client.PutAsync($"{path}/{user:D}{query}", null);
         Assert.Equal(HttpStatusCode.NoContent, assign.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+        await using (var context = fixture.CreateContext())
+            Assert.Equal(membershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
+        members.MembershipId = Guid.NewGuid();
+        using var rebind = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NoContent, rebind.StatusCode);
+        await using (var context = fixture.CreateContext())
+            Assert.Equal(members.MembershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
         using var full = await client.PutAsync($"{path}/{Guid.NewGuid():D}{query}", null);
         Assert.Equal(HttpStatusCode.Conflict, full.StatusCode);
         using var list = await client.GetAsync(path + query);
@@ -2431,8 +2439,9 @@ public sealed class BillingAccountEndpointTests
     private sealed class TestMemberVerifier : IOrganizationMemberVerifier
     {
         public bool Allowed { get; set; }
-        public Task<bool> IsActiveMemberAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken) =>
-            Task.FromResult(Allowed);
+        public Guid? MembershipId { get; set; }
+        public Task<Guid?> FindActiveMembershipIdAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken) =>
+            Task.FromResult(Allowed ? MembershipId ?? userId : (Guid?)null);
     }
 
     private sealed class TestAuthorizer(params Guid[] allowed) : IOrganizationBillingAuthorizer
