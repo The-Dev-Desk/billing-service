@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Billing.Application.Payments;
 using Billing.Infrastructure.Payments;
 using Stripe;
@@ -18,7 +19,6 @@ public sealed class StripeSandboxFactAttribute : FactAttribute
 }
 
 /// <summary>Verifies the unexposed change submitter against an explicitly configured Stripe sandbox.</summary>
-[Collection("StripeSandbox")]
 public sealed class StripeSubscriptionChangeSandboxTests
 {
     /// <summary>Exercises paid, declined, and recovered test-mode subscription changes using a synthetic customer.</summary>
@@ -81,6 +81,43 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.NotNull(original.LatestInvoiceId);
             var originalItem = Assert.Single(original.Items.Data);
             Assert.True(string.Equals(firstPrice, originalItem.Price.Id, StringComparison.Ordinal));
+            var billingState = await ProviderAsync(() => new StripeSeatBillingStateSource(client)
+                .GetAsync(customer.Id, original.Id, token), "subscription billing state lookup");
+            Assert.Equal("active", billingState.Subscription.Status);
+            Assert.NotNull(billingState.LatestInvoice);
+            Assert.Equal("paid", billingState.LatestInvoice.Status);
+            var matchesLatestInvoice = string.Equals(original.LatestInvoiceId, billingState.LatestInvoice.Reference, StringComparison.Ordinal);
+            Assert.True(matchesLatestInvoice, "The observed invoice was not the subscription's latest invoice.");
+            var initialInvoice = await ProviderAsync(() => invoices.GetAsync(original.LatestInvoiceId, cancellationToken: token), "initial invoice lookup");
+            Assert.Equal("paid", initialInvoice.Status);
+            Assert.NotNull(initialInvoice.Lines);
+            Assert.False(initialInvoice.Lines.HasMore);
+            var initialLine = Assert.Single(initialInvoice.Lines.Data);
+            Assert.True(initialLine.RawJsonElement is { ValueKind: JsonValueKind.Object });
+            var line = initialLine.RawJsonElement!.Value;
+            var parent = line.GetProperty("parent");
+            Assert.Equal("subscription_item_details", parent.GetProperty("type").GetString());
+            var itemDetails = parent.GetProperty("subscription_item_details");
+            Assert.False(itemDetails.GetProperty("proration").GetBoolean());
+            Assert.True(SameValue(originalItem.Id, itemDetails.GetProperty("subscription_item").GetString()), "Invoice line item did not match the subscription item.");
+            Assert.True(SameValue(firstPrice, line.GetProperty("pricing").GetProperty("price_details").GetProperty("price").GetString()),
+                "Invoice line price did not match the subscription price.");
+            Assert.Equal(1, line.GetProperty("quantity").GetInt64());
+            Assert.Equal("1", line.GetProperty("quantity_decimal").GetString());
+            var period = line.GetProperty("period");
+            var itemData = originalItem.RawJsonElement!.Value;
+            Assert.Equal(itemData.GetProperty("current_period_start").GetInt64(), period.GetProperty("start").GetInt64());
+            Assert.Equal(itemData.GetProperty("current_period_end").GetInt64(), period.GetProperty("end").GetInt64());
+            var lineSource = new StripeSeatInvoiceLineSource(client);
+            var initialObservation = await ProviderAsync(() => lineSource.GetAsync(customer.Id, original.Id, initialInvoice.Id, token), "initial invoice-line observation");
+            Assert.False(initialObservation.HasOtherLines);
+            var observedInitial = Assert.Single(initialObservation.Lines);
+            Assert.True(SameValue(originalItem.Id, observedInitial.ItemReference), "Observed initial item did not match.");
+            Assert.True(SameValue(firstPrice, observedInitial.PriceReference), "Observed initial price did not match.");
+            Assert.False(observedInitial.IsProration);
+            Assert.Equal(1, observedInitial.Quantity);
+            Assert.Equal(period.GetProperty("start").GetInt64(), observedInitial.PeriodStart.ToUnixTimeSeconds());
+            Assert.Equal(period.GetProperty("end").GetInt64(), observedInitial.PeriodEnd.ToUnixTimeSeconds());
 
             var accountId = Guid.NewGuid();
             var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
@@ -110,13 +147,41 @@ public sealed class StripeSubscriptionChangeSandboxTests
                     items.Any(item => IsSubscription(item, "customer.subscription.updated", original.Id) && HasKey(item, expectedKey)), token);
             Assert.True(paidEvents.Any(item => IsInvoice(item, "invoice.created", paidInvoice.Id) && HasKey(item, expectedKey)),
                 "The synthetic paid invoice creation event did not report the submission key.");
+            var paidCreatedMatches = paidEvents.Where(item => IsInvoice(item, "invoice.created", paidInvoice.Id) && HasKey(item, expectedKey)).ToArray();
+            Assert.True(paidCreatedMatches.Length == 1, "Expected one synthetic paid invoice-created event.");
+            var paidCreatedEvent = paidCreatedMatches[0];
+            var paidEventInvoice = Assert.IsType<Invoice>(paidCreatedEvent.Data.Object);
+            Assert.False(paidEventInvoice.Livemode);
+            Assert.True(SameValue(customer.Id, paidEventInvoice.CustomerId), "The paid invoice event customer did not match.");
+            Assert.True(paidEventInvoice.RawJsonElement is { ValueKind: JsonValueKind.Object });
+            Assert.True(SameValue(original.Id, StripeInvoiceReader.ReadSubscriptionReference(paidEventInvoice.RawJsonElement!.Value)),
+                "The paid invoice event subscription did not match.");
             Assert.True(paidEvents.Any(item => IsSubscription(item, "customer.subscription.updated", original.Id) && HasKey(item, expectedKey)),
                 "The synthetic subscription update event did not report the submission key.");
             var changed = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "changed subscription lookup");
             Assert.Equal(2, changed.Items.Data.Count);
             var firstItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal));
             Assert.Equal(1, firstItem.Quantity);
-            Assert.Equal(1, Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, secondPrice, StringComparison.Ordinal)).Quantity);
+            var secondItem = Assert.Single(changed.Items.Data, item => string.Equals(item.Price.Id, secondPrice, StringComparison.Ordinal));
+            Assert.Equal(1, secondItem.Quantity);
+            Assert.NotNull(paidInvoice.Lines);
+            Assert.False(paidInvoice.Lines.HasMore);
+            var addedLine = Assert.Single(paidInvoice.Lines.Data).RawJsonElement!.Value;
+            var addedDetails = addedLine.GetProperty("parent").GetProperty("subscription_item_details");
+            Assert.True(addedDetails.GetProperty("proration").GetBoolean());
+            Assert.True(SameValue(secondItem.Id, addedDetails.GetProperty("subscription_item").GetString()), "Added line did not match the subscription item.");
+            Assert.True(SameValue(secondPrice, addedLine.GetProperty("pricing").GetProperty("price_details").GetProperty("price").GetString()),
+                "Added line did not match the subscription price.");
+            Assert.Equal("1", addedLine.GetProperty("quantity_decimal").GetString());
+            Assert.Equal(secondItem.RawJsonElement!.Value.GetProperty("current_period_end").GetInt64(),
+                addedLine.GetProperty("period").GetProperty("end").GetInt64());
+            var addedObservation = await ProviderAsync(() => lineSource.GetAsync(customer.Id, original.Id, paidInvoice.Id, token), "added invoice-line observation");
+            Assert.False(addedObservation.HasOtherLines);
+            var observedAdded = Assert.Single(addedObservation.Lines);
+            Assert.True(SameValue(secondItem.Id, observedAdded.ItemReference), "Observed added item did not match.");
+            Assert.True(SameValue(secondPrice, observedAdded.PriceReference), "Observed added price did not match.");
+            Assert.True(observedAdded.IsProration);
+            Assert.Equal(1, observedAdded.Quantity);
 
             var decline = await ProviderAsync(() => methods.AttachAsync("pm_card_chargeCustomerFail",
                 new PaymentMethodAttachOptions { Customer = customer.Id }, cancellationToken: token), "decline test method attachment");
@@ -138,6 +203,12 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal("open", pendingInvoice.Status);
             Assert.True(pendingInvoice.AmountDue > 0 && pendingInvoice.AttemptCount > 0 &&
                 string.Equals(customer.Id, pendingInvoice.CustomerId, StringComparison.Ordinal));
+            var changeInvoiceSource = new StripeSubscriptionChangeInvoiceSource(client);
+            var openObservation = await ProviderAsync(() => changeInvoiceSource.GetAsync(customer.Id, original.Id, pendingInvoice.Id, token),
+                "open correlated invoice observation");
+            Assert.Equal("open", openObservation.Status);
+            Assert.NotNull(openObservation.HostedUrl);
+            Assert.Equal(Uri.UriSchemeHttps, openObservation.HostedUrl.Scheme);
             var beforePayment = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "pending subscription lookup");
             Assert.Equal(1, Assert.Single(beforePayment.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
 
@@ -148,11 +219,40 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.False(recoveredInvoice.Livemode);
             Assert.Equal("paid", recoveredInvoice.Status);
             Assert.True(string.Equals(customer.Id, recoveredInvoice.CustomerId, StringComparison.Ordinal));
+            var paidObservation = await ProviderAsync(() => changeInvoiceSource.GetAsync(customer.Id, original.Id, recoveredInvoice.Id, token),
+                "paid correlated invoice observation");
+            Assert.Equal("paid", paidObservation.Status);
+            Assert.Null(paidObservation.HostedUrl);
             var recovered = await ProviderAsync(() => subscriptions.GetAsync(original.Id, cancellationToken: token), "recovered subscription lookup");
             Assert.False(recovered.Livemode);
             Assert.True(string.Equals(customer.Id, recovered.CustomerId, StringComparison.Ordinal));
             Assert.Null(recovered.PendingUpdate);
             Assert.Equal(2, Assert.Single(recovered.Items.Data, item => string.Equals(item.Price.Id, firstPrice, StringComparison.Ordinal)).Quantity);
+            Assert.NotNull(recoveredInvoice.Lines);
+            Assert.False(recoveredInvoice.Lines.HasMore);
+            Assert.Equal(2, recoveredInvoice.Lines.Data.Count);
+            foreach (var recoveredLine in recoveredInvoice.Lines.Data)
+            {
+                var data = recoveredLine.RawJsonElement!.Value;
+                var details = data.GetProperty("parent").GetProperty("subscription_item_details");
+                Assert.True(details.GetProperty("proration").GetBoolean());
+                Assert.True(SameValue(firstItem.Id, details.GetProperty("subscription_item").GetString()), "Recovered line did not match the changed item.");
+                Assert.True(SameValue(firstPrice, data.GetProperty("pricing").GetProperty("price_details").GetProperty("price").GetString()),
+                    "Recovered line did not match the changed price.");
+            }
+            Assert.Contains(recoveredInvoice.Lines.Data, item => item.Amount < 0 && item.RawJsonElement!.Value.GetProperty("quantity_decimal").GetString() == "1");
+            Assert.Contains(recoveredInvoice.Lines.Data, item => item.Amount > 0 && item.RawJsonElement!.Value.GetProperty("quantity_decimal").GetString() == "2");
+            var recoveredObservation = await ProviderAsync(() => lineSource.GetAsync(customer.Id, original.Id, recoveredInvoice.Id, token), "recovered invoice-line observation");
+            Assert.False(recoveredObservation.HasOtherLines);
+            Assert.Equal(2, recoveredObservation.Lines.Count);
+            Assert.All(recoveredObservation.Lines, item =>
+            {
+                Assert.True(SameValue(firstItem.Id, item.ItemReference), "Observed recovered item did not match.");
+                Assert.True(SameValue(firstPrice, item.PriceReference), "Observed recovered price did not match.");
+                Assert.True(item.IsProration);
+            });
+            Assert.Contains(recoveredObservation.Lines, item => item.Amount < 0 && item.Quantity == 1);
+            Assert.Contains(recoveredObservation.Lines, item => item.Amount > 0 && item.Quantity == 2);
             Assert.True(recovered.Metadata.TryGetValue(StripeSubscriptionChangeSubmission.OperationMarkerKey, out var marker) &&
                 string.Equals(pendingRequest.OperationMarker, marker, StringComparison.Ordinal));
             var pendingKey = StripeOperationHelpers.Request("subscription-change", accountId, pendingRequest.OperationId).IdempotencyKey;
@@ -163,6 +263,15 @@ public sealed class StripeSubscriptionChangeSandboxTests
                     items.Any(item => IsSubscription(item, "customer.subscription.pending_update_applied", original.Id)), token);
             Assert.True(recoveryEvents.Any(item => IsInvoice(item, "invoice.created", pendingInvoice.Id) && HasKey(item, pendingKey)),
                 "The synthetic pending invoice creation event did not report the submission key.");
+            var pendingCreatedMatches = recoveryEvents.Where(item => IsInvoice(item, "invoice.created", pendingInvoice.Id) && HasKey(item, pendingKey)).ToArray();
+            Assert.True(pendingCreatedMatches.Length == 1, "Expected one synthetic pending invoice-created event.");
+            var pendingCreatedEvent = pendingCreatedMatches[0];
+            var pendingEventInvoice = Assert.IsType<Invoice>(pendingCreatedEvent.Data.Object);
+            Assert.False(pendingEventInvoice.Livemode);
+            Assert.True(SameValue(customer.Id, pendingEventInvoice.CustomerId), "The pending invoice event customer did not match.");
+            Assert.True(pendingEventInvoice.RawJsonElement is { ValueKind: JsonValueKind.Object });
+            Assert.True(SameValue(original.Id, StripeInvoiceReader.ReadSubscriptionReference(pendingEventInvoice.RawJsonElement!.Value)),
+                "The pending invoice event subscription did not match.");
             Assert.True(recoveryEvents.Any(item => IsInvoice(item, "invoice.paid", pendingInvoice.Id)), "The synthetic invoice-paid event was not found.");
             Assert.True(recoveryEvents.Any(item => IsSubscription(item, "customer.subscription.pending_update_applied", original.Id)),
                 "The synthetic pending-update-applied event was not found.");
@@ -177,6 +286,8 @@ public sealed class StripeSubscriptionChangeSandboxTests
             }
         }
     }
+
+    private static bool SameValue(string? expected, string? actual) => string.Equals(expected, actual, StringComparison.Ordinal);
 
     private static async Task<IReadOnlyList<Event>> FindEventsAsync(EventService events, DateTime start, List<string> types,
         Func<IReadOnlyList<Event>, bool> found, CancellationToken cancellationToken)

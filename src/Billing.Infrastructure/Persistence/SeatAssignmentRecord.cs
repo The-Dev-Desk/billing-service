@@ -18,6 +18,12 @@ internal sealed class SeatAssignmentRecord
     /// <summary>Gets or sets the Identity user identifier.</summary>
     public Guid UserId { get; set; }
 
+    /// <summary>Gets or sets the Identity membership observed during assignment.</summary>
+    public Guid MembershipId { get; set; }
+
+    /// <summary>Gets or sets the database-generated assignment version.</summary>
+    public byte[] Version { get; set; } = [];
+
     /// <summary>Gets or sets when the assignment was recorded.</summary>
     public DateTimeOffset AssignedAt { get; set; }
 }

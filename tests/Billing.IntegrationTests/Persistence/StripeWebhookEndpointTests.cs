@@ -53,6 +53,37 @@ public sealed class StripeWebhookEndpointTests
         Assert.Equal("customer.created", stored.EventType);
     }
 
+    /// <summary>Correlates a signed invoice-created event while rejecting a tampered delivery.</summary>
+    [Fact]
+    public async Task Receive_IndexesSignedInvoiceCreationForChangeStatus()
+    {
+        var accountId = Guid.NewGuid();
+        var operationId = Guid.NewGuid();
+        var customer = $"cus_{Guid.NewGuid():N}";
+        var subscription = $"sub_{Guid.NewGuid():N}";
+        var eventId = $"evt_{Guid.NewGuid():N}";
+        var invoice = $"in_{Guid.NewGuid():N}";
+        var requestKey = $"billing:subscription-change:{accountId:N}:{operationId:N}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            id = eventId, @object = "event", api_version = StripeConfiguration.ApiVersion, created = 1700000000,
+            livemode = false, type = "invoice.created", request = new { idempotency_key = requestKey },
+            data = new { @object = new { id = invoice, @object = "invoice", customer, livemode = false,
+                parent = new { type = "subscription_details", subscription_details = new { subscription } } } }
+        });
+        await using var factory = CreateFactory("Development");
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var reader = new StripeSubscriptionChangeInvoiceEventReader(fixture.CreateContextFactory());
+        Assert.Empty(await reader.FindAsync(accountId, operationId, customer, subscription, CancellationToken.None));
+
+        using var rejected = await SendAsync(client, payload + " ", Sign(payload));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Empty(await reader.FindAsync(accountId, operationId, customer, subscription, CancellationToken.None));
+        using var accepted = await SendAsync(client, payload, Sign(payload));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(invoice, Assert.Single(await reader.FindAsync(accountId, operationId, customer, subscription, CancellationToken.None)));
+    }
+
     /// <summary>Rejects invalid signatures and events from the wrong Stripe mode.</summary>
     [Fact]
     public async Task Receive_RejectsInvalidSignaturesAndLiveEvents()

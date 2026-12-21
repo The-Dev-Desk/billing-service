@@ -24,6 +24,7 @@ internal static class CheckoutEndpoints
         builder.Services.AddScoped<ISeatAssignmentStore, SeatAssignmentStore>();
         builder.Services.AddScoped<ISubscriptionChangeJournal, SubscriptionChangeJournal>();
         builder.Services.AddScoped<ISubscriptionChangeStatusReader, SubscriptionChangeStatusReader>();
+        builder.Services.AddScoped<ISubscriptionChangeInvoiceEventReader, StripeSubscriptionChangeInvoiceEventReader>();
         builder.Services.AddScoped<IRefundSnapshotReader, RefundSnapshotReader>();
         builder.Services.AddScoped<IDisputeSnapshotReader, DisputeSnapshotReader>();
         builder.Services.AddScoped<BillingCustomerAccess>();
@@ -36,6 +37,7 @@ internal static class CheckoutEndpoints
         builder.Services.AddSingleton<ICheckoutStatusSource, StripeCheckoutStatusSource>();
         builder.Services.AddSingleton<ISubscriptionReader, StripeSubscriptionReader>();
         builder.Services.AddSingleton<IInvoiceReader, StripeInvoiceReader>();
+        builder.Services.AddSingleton<ISubscriptionChangeInvoiceSource, StripeSubscriptionChangeInvoiceSource>();
         builder.Services.AddSingleton<IInvoicePaymentReader, StripeInvoicePaymentReader>();
         builder.Services.AddSingleton<ISubscriptionChangePreviewSource, StripeSubscriptionChangePreviewSource>();
         builder.Services.AddSingleton<IPaymentIntentReader, StripePaymentIntentReader>();

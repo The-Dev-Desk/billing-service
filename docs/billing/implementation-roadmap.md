@@ -63,10 +63,41 @@ backward compatibility: the service has not been deployed.
   automated backlog monitoring, and production readiness remain outstanding.
 - An opt-in Development-only experiment records user assignments under the
   original Checkout proposal's organization/module limits. SQL serializes
-  competing writes; Identity membership is checked on assignment. This is not
+	competing writes; Identity membership is checked and its identifier recorded
+  on assignment. The new migration refuses existing assignments rather than
+  inventing membership identifiers or deleting records. This is not
   an entitlement or paid capacity: payment, later Stripe changes, membership
   revocation, and cross-service authorization races remain unresolved. Do not
   use it for access decisions. Phase 3 remains incomplete.
+- Assignment checks payer and organization authority again and verifies the
+  same active Identity membership immediately before the SQL write. These are
+  separate point-in-time checks, not a reservation: authorization or membership
+  can still change before or after the write.
+- An owner can explicitly reconcile a bounded page of proposal assignments
+  against Identity membership IDs. Identity errors do not cause deletion;
+  authority is checked again before mutation, and SQL row versions fence
+  changed or recreated assignments. This is not automatic synchronization,
+  does not remove disabled users or inactive memberships, and does not establish
+  access. Run another scan for concurrent additions.
+- An unregistered test-mode provider reader retrieves an owned subscription and
+  its expanded latest invoice. A synthetic sandbox subscription returned a paid
+  invoice through that reader; this point-in-time observation does not prove
+  paid capacity for an allocation or establish continuing access. Current
+  allocations, membership revocation, and subscription-change reconciliation
+  still need a coordinated design before an access endpoint can be exposed.
+- An unregistered test-mode invoice-line reader checks invoice ownership and
+  records subscription item, invoice item, price, integral quantity, signed
+  amount, proration flag, and period. It rejects incomplete pages and invoices
+  exceeding 100 lines, and flags separate invoice-item lines. Synthetic sandbox
+  tests exercised an initial charge, an added item, and a recovered quantity
+  increase. These separate reads are not atomic and do not resolve prorations,
+  subsequent updates, refunds, or paid access.
+- An unregistered Identity reader can resolve the authenticated user's active
+  organization membership and local user identifier through Identity's existing
+  current-user endpoints. Both requests share a bounded deadline. These separate
+  reads are not atomic, do not synchronize revocations, and do not grant access;
+  an enforceable seat workflow still needs a current allocation and a policy for
+  cross-service state changes.
 - An unregistered submission coordinator now connects the canonical change
   request, durable lease, and provider adapter. A failed or uncertain provider
   call retains the fence; a recorded response is not proof of application or
@@ -76,6 +107,20 @@ backward compatibility: the service has not been deployed.
   the exact persisted request. These are point-in-time checks, not a reservation.
   Reconciliation, recovery, a current allocation after a change, and a safe
   mutation endpoint remain incomplete.
+- The authorized change-status query can count up to two signed inbox
+  `invoice.created` events whose request key, customer, and subscription match
+  the journaled change. A SQL computed index also covers previously stored
+  events. The count is only receipt correlation: delivery may be missing, and
+	it does not prove payment or application, grant access, or release a fence.
+  If exactly one event matches, the authorized status reads the owned invoice
+  from Stripe and may return its sensitive hosted URL while it is open. The
+  observation is not a guarantee of application or successful recovery.
+- Stripe's [pending-update documentation](https://docs.stripe.com/billing/subscriptions/pending-updates)
+  describes updates that apply without an invoice, replacement or expiration of
+  pending updates, and paused-subscription resumption that can apply an update
+  without successful payment. A returned subscription, a pending-update marker,
+  or a single latest-invoice observation must not be treated as conclusive
+  application and payment evidence for an allocation.
 - The invoice preview and planned submission now use Stripe's `always_invoice`
   proration behavior. An isolated sandbox test confirmed the preview does not
   itself modify the subscription or latest invoice. The estimate is not a
@@ -96,13 +141,16 @@ backward compatibility: the service has not been deployed.
   real Azure validation remain outstanding; the job is disabled by default and
   has not run in Azure.
 - [Pull request #3](https://github.com/The-Dev-Desk/billing-service/pull/3)
-	proposes a container CI build and smoke test. Its corrected workflow passed on
-  GitHub; the exact CI script also passed local normal and negative checks.
-  Terraform, Azure deployment, and the rest of phase 7 remain incomplete.
+  added a container CI build and smoke test. Terraform, Azure deployment, and
+  the rest of phase 7 remain incomplete.
 - Manual development webhook recovery records the operator's database identities,
   reason, event type, and prior failure atomically with requeuing. This is not a
   tamper-proof audit or proof of successful processing; independent SQL auditing,
   restricted permissions, retention, and production recovery remain outstanding.
+- [Pull request #27](https://github.com/The-Dev-Desk/billing-service/pull/27)
+  integrates the experimental seat and subscription-change foundations with
+  image publication, webhook operations, and recovery auditing. It does not
+  complete phase 3 or 4.
 
 ## Delivery and cost guardrails
 

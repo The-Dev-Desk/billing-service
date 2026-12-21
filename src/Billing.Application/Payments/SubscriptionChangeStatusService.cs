@@ -8,19 +8,26 @@ public sealed class SubscriptionChangeStatusService
     private readonly CheckoutProposalService proposals;
     private readonly ICheckoutCompletionReader completions;
     private readonly ISubscriptionChangeStatusReader changes;
+    private readonly ISubscriptionChangeInvoiceEventReader events;
+    private readonly ISubscriptionChangeInvoiceSource invoices;
 
     /// <summary>Creates a change status query service.</summary>
     /// <param name="customers">The authorized journaled customer resolver.</param>
     /// <param name="proposals">The organization authority verifier.</param>
     /// <param name="completions">The recorded Checkout completion reader.</param>
     /// <param name="changes">The payer-scoped change reader.</param>
+    /// <param name="events">The verified invoice-event correlation reader.</param>
+    /// <param name="invoices">The owned provider invoice reader.</param>
     public SubscriptionChangeStatusService(BillingCustomerAccess customers, CheckoutProposalService proposals,
-        ICheckoutCompletionReader completions, ISubscriptionChangeStatusReader changes)
+        ICheckoutCompletionReader completions, ISubscriptionChangeStatusReader changes, ISubscriptionChangeInvoiceEventReader events,
+        ISubscriptionChangeInvoiceSource invoices)
     {
         this.customers = customers ?? throw new ArgumentNullException(nameof(customers));
         this.proposals = proposals ?? throw new ArgumentNullException(nameof(proposals));
         this.completions = completions ?? throw new ArgumentNullException(nameof(completions));
         this.changes = changes ?? throw new ArgumentNullException(nameof(changes));
+        this.events = events ?? throw new ArgumentNullException(nameof(events));
+        this.invoices = invoices ?? throw new ArgumentNullException(nameof(invoices));
     }
 
     /// <summary>Reads a payer-scoped change attempt for its recorded Checkout association.</summary>
@@ -34,9 +41,38 @@ public sealed class SubscriptionChangeStatusService
         CancellationToken cancellationToken)
     {
         var change = await FindAuthorizedAsync(accountId, sessionReference, operationId, accessToken, cancellationToken);
-        return change is null ? null : new SubscriptionChangeStatus(operationId, sessionReference, change.SubscriptionReference, change.ProposedItems,
+        if (change is null)
+            return null;
+        var observed = await events.FindAsync(accountId, operationId, change.CustomerReference, change.SubscriptionReference, cancellationToken);
+        ValidateCorrelations(observed);
+        SubscriptionChangeInvoice? invoice = null;
+        if (observed.Count == 1)
+        {
+            var reference = observed[0];
+            invoice = await invoices.GetAsync(change.CustomerReference, change.SubscriptionReference, reference, cancellationToken);
+            var refreshed = await FindAuthorizedAsync(accountId, sessionReference, operationId, accessToken, cancellationToken);
+            if (refreshed is null)
+                return null;
+            if (!string.Equals(refreshed.CustomerReference, change.CustomerReference, StringComparison.Ordinal) ||
+                !string.Equals(refreshed.SubscriptionReference, change.SubscriptionReference, StringComparison.Ordinal) ||
+                !refreshed.ProposedItems.Select(item => (item.OrganizationId, item.ModuleCode, item.Seats))
+                    .SequenceEqual(change.ProposedItems.Select(item => (item.OrganizationId, item.ModuleCode, item.Seats))))
+                throw new InvalidDataException("The subscription change changed during invoice retrieval.");
+            change = refreshed;
+            observed = await events.FindAsync(accountId, operationId, change.CustomerReference, change.SubscriptionReference, cancellationToken);
+            ValidateCorrelations(observed);
+            if (observed.Count != 1 || !string.Equals(observed[0], reference, StringComparison.Ordinal))
+                invoice = null;
+        }
+        return new SubscriptionChangeStatus(operationId, sessionReference, change.SubscriptionReference, change.ProposedItems,
             change.CreatedAt, change.SubmittedAt, change.Acknowledgement?.HasPendingUpdate, change.Acknowledgement?.PendingUpdateExpiresAt,
-            change.Acknowledgement?.PendingMarkerMatches);
+            change.Acknowledgement?.PendingMarkerMatches, observed.Count, invoice);
+    }
+
+    private static void ValidateCorrelations(IReadOnlyList<string> references)
+    {
+        if (references.Count > 2 || references.Any(reference => reference is null || !InvoiceQueryService.IsValidCursor(reference)))
+            throw new InvalidDataException("The subscription change invoice correlations are invalid.");
     }
 
     /// <summary>Reads internal status data after validating the Checkout association and both organization allocations.</summary>

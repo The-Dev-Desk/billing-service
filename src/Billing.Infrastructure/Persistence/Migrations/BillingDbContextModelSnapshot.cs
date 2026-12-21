@@ -379,6 +379,15 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("BillingAccountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid>("MembershipId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.HasKey("SessionReference", "OrganizationId", "ModuleCode", "UserId");
 
                     b.HasIndex("BillingAccountId", "OrganizationId");
@@ -388,6 +397,8 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.ToTable("SeatAssignments", null, t =>
                         {
                             t.HasCheckConstraint("CK_SeatAssignments_BillingAccountId_NotEmpty", "[BillingAccountId] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_SeatAssignments_MembershipId_NotEmpty", "[MembershipId] <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("CK_SeatAssignments_ModuleCode_Trimmed", "LEN([ModuleCode]) > 0 AND DATALENGTH([ModuleCode]) = DATALENGTH(LTRIM(RTRIM([ModuleCode])))");
 
@@ -438,7 +449,16 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("ReceivedAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("RequestIdempotencyKey")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasComputedColumnSql("CONVERT(nvarchar(255), JSON_VALUE(CASE WHEN ISJSON([Payload]) = 1 THEN [Payload] ELSE N'{}' END, '$.request.idempotency_key'))", true)
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.HasKey("Reference");
+
+                    b.HasIndex("EventType", "RequestIdempotencyKey");
 
                     b.HasIndex("ProcessingState", "NextAttemptAt", "ReceivedAt");
 

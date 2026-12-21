@@ -797,8 +797,10 @@ public sealed class BillingAccountEndpointTests
         var gateway = new TestGateway { CheckoutPrefix = $"cs_test_{Guid.NewGuid():N}_" };
         var subscription = $"sub_{Guid.NewGuid():N}";
         var subscriptionReader = new TestSubscriptionReader { SubscriptionReference = subscription };
+        var changeInvoice = new TestSubscriptionChangeInvoiceSource();
         var settings = new Dictionary<string, string?> { ["Billing:ChangeQueries:Enabled"] = "true" };
-        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, overrides: settings, subscriptionReader: subscriptionReader);
+        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, overrides: settings,
+            subscriptionReader: subscriptionReader, changeInvoiceSource: changeInvoice);
         using var client = Client(factory);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
         using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
@@ -875,6 +877,95 @@ public sealed class BillingAccountEndpointTests
         Assert.Null(status.SubmittedAt);
         Assert.Null(status.ObservedPendingUpdate);
         Assert.Null(status.ObservedPendingMarkerMatches);
+        Assert.Equal(0, status.ObservedInvoiceCreationEvents);
+        Assert.Null(status.Invoice);
+        Assert.Equal(0, changeInvoice.Calls);
+        var requestKey = StripeOperationHelpers.Request("subscription-change", account.Id, changeId).IdempotencyKey!;
+        var invoiceReference = $"in_{Guid.NewGuid():N}";
+        var matchingEvent = $"evt_{Guid.NewGuid():N}";
+        var badEvent = $"evt_{Guid.NewGuid():N}";
+        string EventPayload(string eventReference, string customerReference, string eventKey) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            id = eventReference, @object = "event", type = "invoice.created", livemode = false,
+            request = new { idempotency_key = eventKey },
+            data = new { @object = new { id = invoiceReference, @object = "invoice", customer = customerReference, livemode = false,
+                parent = new { type = "subscription_details", subscription_details = new { subscription } } } }
+        });
+        async Task RecordInvoiceEventAsync(string eventReference, string customerReference, string eventKey)
+        {
+            var inbox = new StripeWebhookInbox(fixture.CreateContextFactory());
+            await inbox.RecordAsync(new VerifiedProviderEvent(eventReference, "invoice.created", DateTimeOffset.UtcNow,
+                EventPayload(eventReference, customerReference, eventKey)), CancellationToken.None);
+        }
+        await RecordInvoiceEventAsync(matchingEvent, gateway.CustomerReference, requestKey);
+        await RecordInvoiceEventAsync($"evt_{Guid.NewGuid():N}", gateway.CustomerReference, requestKey.ToUpperInvariant());
+        using var correlated = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, correlated.StatusCode);
+        var correlatedStatus = await correlated.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
+        Assert.NotNull(correlatedStatus);
+        Assert.Equal(1, correlatedStatus.ObservedInvoiceCreationEvents);
+        Assert.NotNull(correlatedStatus.Invoice);
+        Assert.Equal("open", correlatedStatus.Invoice.Status);
+        Assert.Equal(new Uri("https://invoice.stripe.com/test"), correlatedStatus.Invoice.HostedUrl);
+        Assert.Equal(1, changeInvoice.Calls);
+        Assert.Equal(invoiceReference, changeInvoice.InvoiceReference);
+        Assert.Equal(gateway.CustomerReference, changeInvoice.CustomerReference);
+        Assert.Equal(subscription, changeInvoice.SubscriptionReference);
+        var correlatedJson = await correlated.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(invoiceReference, correlatedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain(requestKey, correlatedJson, StringComparison.Ordinal);
+        authorizer.DeniedOrganizations.Add(desiredOrganization);
+        using var deniedWithValidEvent = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, deniedWithValidEvent.StatusCode);
+        Assert.Equal(1, changeInvoice.Calls);
+        authorizer.DeniedOrganizations.Clear();
+        changeInvoice.OnRead = () =>
+        {
+            authorizer.DeniedOrganizations.Add(desiredOrganization);
+            return Task.CompletedTask;
+        };
+        using var revokedDuringProviderRead = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, revokedDuringProviderRead.StatusCode);
+        Assert.Equal(2, changeInvoice.Calls);
+        authorizer.DeniedOrganizations.Clear();
+        var concurrentEvent = $"evt_{Guid.NewGuid():N}";
+        changeInvoice.OnRead = () => RecordInvoiceEventAsync(concurrentEvent, gateway.CustomerReference, requestKey);
+        using var ambiguousDuringProviderRead = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, ambiguousDuringProviderRead.StatusCode);
+        var ambiguousStatus = await ambiguousDuringProviderRead.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
+        Assert.NotNull(ambiguousStatus);
+        Assert.Equal(2, ambiguousStatus.ObservedInvoiceCreationEvents);
+        Assert.Null(ambiguousStatus.Invoice);
+        Assert.Equal(3, changeInvoice.Calls);
+        changeInvoice.OnRead = null;
+        await using (var context = fixture.CreateContext())
+        {
+            var concurrent = await context.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == concurrentEvent);
+            context.Remove(concurrent);
+            await context.SaveChangesAsync();
+        }
+        await RecordInvoiceEventAsync(badEvent, "cus_other", requestKey);
+        using var conflictingEventResponse = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.InternalServerError, conflictingEventResponse.StatusCode);
+        authorizer.DeniedOrganizations.Add(desiredOrganization);
+        using var deniedWithConflictingEvent = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.NotFound, deniedWithConflictingEvent.StatusCode);
+        Assert.Equal(3, changeInvoice.Calls);
+        authorizer.DeniedOrganizations.Clear();
+        await using (var context = fixture.CreateContext())
+        {
+            var invalid = await context.Set<StripeWebhookRecord>().SingleAsync(item => item.Reference == badEvent);
+            context.Remove(invalid);
+            await context.SaveChangesAsync();
+        }
+        await RecordInvoiceEventAsync($"evt_{Guid.NewGuid():N}", gateway.CustomerReference, requestKey);
+        await RecordInvoiceEventAsync($"evt_{Guid.NewGuid():N}", gateway.CustomerReference, requestKey);
+        using var multiple = await client.GetAsync(url);
+        var multipleStatus = await multiple.Content.ReadFromJsonAsync<SubscriptionChangeStatus>();
+        Assert.NotNull(multipleStatus);
+        Assert.Equal(2, multipleStatus.ObservedInvoiceCreationEvents);
+        Assert.Null(multipleStatus.Invoice);
+        Assert.Equal(3, changeInvoice.Calls);
         subscriptionReader.ItemsPage = new SubscriptionItemPage([new("si_reports", "price_reports", 3, null, null)], null, false);
         using var baselineResponse = await client.GetAsync(comparisonUrl);
         Assert.Equal(HttpStatusCode.OK, baselineResponse.StatusCode);
@@ -2157,8 +2248,9 @@ public sealed class BillingAccountEndpointTests
         var authority = Guid.NewGuid();
         var target = Guid.NewGuid();
         var user = Guid.NewGuid();
+        var membershipId = Guid.NewGuid();
         var authorizer = new TestAuthorizer(authority, target);
-        var members = new TestMemberVerifier();
+        var members = new TestMemberVerifier { MembershipId = membershipId };
         var gateway = new TestGateway { CheckoutPrefix = $"cs_test_{Guid.NewGuid():N}" };
         var session = $"{gateway.CheckoutPrefix}1";
         var settings = new Dictionary<string, string?> { ["Billing:SeatAssignments:Enabled"] = "true" };
@@ -2206,16 +2298,78 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, inactive.StatusCode);
         Assert.Equal("no-store", inactive.Headers.CacheControl?.ToString());
         members.Allowed = true;
+        members.OnActiveMembershipLookup = () => authorizer.DeniedOrganizations.Add(target);
+        using var revokedDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, revokedDuringLookup.StatusCode);
+        authorizer.DeniedOrganizations.Clear();
+        members.OnActiveMembershipLookup = () => members.MembershipId = Guid.NewGuid();
+        using var replacedDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, replacedDuringLookup.StatusCode);
+        members.MembershipId = membershipId;
+        members.OnActiveMembershipLookup = () => members.Allowed = false;
+        using var removedDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, removedDuringLookup.StatusCode);
+        members.Allowed = true;
+        members.OnActiveMembershipLookup = () => members.ActiveMembershipLookupUnavailable = true;
+        using var unavailableDuringLookup = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailableDuringLookup.StatusCode);
+        members.ActiveMembershipLookupUnavailable = false;
+        members.OnActiveMembershipLookup = null;
+        members.MembershipId = membershipId;
+        await using (var context = fixture.CreateContext())
+            Assert.False(await context.Set<SeatAssignmentRecord>().AnyAsync(item => item.SessionReference == session));
         using var assign = await client.PutAsync($"{path}/{user:D}{query}", null);
         using var replay = await client.PutAsync($"{path}/{user:D}{query}", null);
         Assert.Equal(HttpStatusCode.NoContent, assign.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+        await using (var context = fixture.CreateContext())
+            Assert.Equal(membershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
+        members.OnActiveMembershipLookup = () => members.MembershipId = Guid.NewGuid();
+        using var rejectedRebind = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NotFound, rejectedRebind.StatusCode);
+        await using (var context = fixture.CreateContext())
+            Assert.Equal(membershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
+        members.OnActiveMembershipLookup = null;
+        members.MembershipId = Guid.NewGuid();
+        using var rebind = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NoContent, rebind.StatusCode);
+        await using (var context = fixture.CreateContext())
+            Assert.Equal(members.MembershipId, (await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session)).MembershipId);
         using var full = await client.PutAsync($"{path}/{Guid.NewGuid():D}{query}", null);
         Assert.Equal(HttpStatusCode.Conflict, full.StatusCode);
         using var list = await client.GetAsync(path + query);
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
         Assert.Equal("no-store", list.Headers.CacheControl?.ToString());
         Assert.Equal(user, Assert.Single((await list.Content.ReadFromJsonAsync<SeatAssignmentPage>())!.UserIds));
+        var reconcilePath = $"{path}/reconcile{query}";
+        members.ExistingMemberships[user] = members.MembershipId!.Value;
+        using var retained = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
+        Assert.Equal("no-store", retained.Headers.CacheControl?.ToString());
+        Assert.Equal(0, (await retained.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
+        members.MembershipLookupUnavailable = true;
+        using var unavailable = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        members.MembershipLookupUnavailable = false;
+        members.ExistingMemberships.Clear();
+        members.OnMembershipLookup = () => authorizer.DeniedOrganizations.Add(target);
+        using var revoked = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.NotFound, revoked.StatusCode);
+        members.OnMembershipLookup = null;
+        authorizer.DeniedOrganizations.Clear();
+        using var stillAssigned = await client.GetAsync(path + query);
+        Assert.Equal(user, Assert.Single((await stillAssigned.Content.ReadFromJsonAsync<SeatAssignmentPage>())!.UserIds));
+        members.ExistingMemberships[user] = Guid.NewGuid();
+        using var reconciled = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.OK, reconciled.StatusCode);
+        Assert.Equal(1, (await reconciled.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
+        using var reassigned = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NoContent, reassigned.StatusCode);
+        members.ExistingMemberships.Clear();
+        using var removedAbsent = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(1, (await removedAbsent.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
+        using var replayCleanup = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(0, (await replayCleanup.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
         authorizer.DeniedOrganizations.Add(target);
         using var denied = await client.GetAsync(path + query);
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
@@ -2259,7 +2413,8 @@ public sealed class BillingAccountEndpointTests
         bool checkoutEnabled = false, IPaymentGateway? gateway = null, string stripeKey = "sk_test_fake",
         IReadOnlyDictionary<string, string?>? overrides = null, ISubscriptionReader? subscriptionReader = null,
         IInvoiceReader? invoiceReader = null, ICheckoutStatusSource? checkoutStatusSource = null, ICheckoutPriceValidator? priceValidator = null,
-        ISubscriptionCancellationGateway? cancellationGateway = null, IPaymentIntentReader? paymentIntentReader = null) =>
+        ISubscriptionCancellationGateway? cancellationGateway = null, IPaymentIntentReader? paymentIntentReader = null,
+        ISubscriptionChangeInvoiceSource? changeInvoiceSource = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment(environment);
@@ -2304,6 +2459,11 @@ public sealed class BillingAccountEndpointTests
                 {
                     services.RemoveAll<IInvoiceReader>();
                     services.AddSingleton(invoiceReader);
+                }
+                if (changeInvoiceSource is not null)
+                {
+                    services.RemoveAll<ISubscriptionChangeInvoiceSource>();
+                    services.AddSingleton(changeInvoiceSource);
                 }
                 if (paymentIntentReader is not null)
                 {
@@ -2431,8 +2591,31 @@ public sealed class BillingAccountEndpointTests
     private sealed class TestMemberVerifier : IOrganizationMemberVerifier
     {
         public bool Allowed { get; set; }
-        public Task<bool> IsActiveMemberAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken) =>
-            Task.FromResult(Allowed);
+        public Guid? MembershipId { get; set; }
+        public Dictionary<Guid, Guid> ExistingMemberships { get; } = [];
+        public bool MembershipLookupUnavailable { get; set; }
+        public bool ActiveMembershipLookupUnavailable { get; set; }
+        public Action? OnMembershipLookup { get; set; }
+        public Action? OnActiveMembershipLookup { get; set; }
+        public Task<Guid?> FindActiveMembershipIdAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken)
+        {
+            if (ActiveMembershipLookupUnavailable)
+                throw new HttpRequestException("Identity unavailable.");
+            var membershipId = Allowed ? MembershipId ?? userId : (Guid?)null;
+            OnActiveMembershipLookup?.Invoke();
+            return Task.FromResult(membershipId);
+        }
+
+        public Task<IReadOnlyDictionary<Guid, Guid>> FindExistingMembershipIdsAsync(Guid organizationId, IReadOnlyList<Guid> userIds,
+            string accessToken, CancellationToken cancellationToken)
+        {
+            if (MembershipLookupUnavailable)
+                throw new HttpRequestException("Identity unavailable.");
+            OnMembershipLookup?.Invoke();
+            IReadOnlyDictionary<Guid, Guid> result = ExistingMemberships.Where(item => userIds.Contains(item.Key))
+                .ToDictionary(item => item.Key, item => item.Value);
+            return Task.FromResult(result);
+        }
     }
 
     private sealed class TestAuthorizer(params Guid[] allowed) : IOrganizationBillingAuthorizer
@@ -2520,6 +2703,27 @@ public sealed class BillingAccountEndpointTests
             if (BlockItemReads)
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return ItemsPage;
+        }
+    }
+
+    private sealed class TestSubscriptionChangeInvoiceSource : ISubscriptionChangeInvoiceSource
+    {
+        public int Calls { get; private set; }
+        public string? CustomerReference { get; private set; }
+        public string? SubscriptionReference { get; private set; }
+        public string? InvoiceReference { get; private set; }
+        public Func<Task>? OnRead { get; set; }
+
+        public async Task<SubscriptionChangeInvoice> GetAsync(string customerReference, string subscriptionReference, string invoiceReference,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            CustomerReference = customerReference;
+            SubscriptionReference = subscriptionReference;
+            InvoiceReference = invoiceReference;
+            if (OnRead is not null)
+                await OnRead();
+            return new SubscriptionChangeInvoice("open", new Uri("https://invoice.stripe.com/test"));
         }
     }
 

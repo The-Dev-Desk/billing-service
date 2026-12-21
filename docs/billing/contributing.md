@@ -503,18 +503,42 @@ to list up to 20 assigned user IDs, with a nullable `nextCursor`; supply it as
 and DELETE are idempotent. The caller must currently own the payer and every
 organization in the original proposal, and those organizations must remain
 linked. PUT also asks Identity for an active tenant membership and requires the
-caller to have Identity's tenant user-read permission. An unavailable or
+caller to have Identity's tenant user-read and membership-read permissions. The
+request rechecks proposal authority and the same active membership before the
+write; an Identity outage returns 503, not an assignment. The record includes
+the observed Identity membership ID; a later explicit PUT can
+rebind the same user to a new membership. An unavailable or
 unauthorized proposal or member returns 404; the original proposal's seat limit
 returns 409 when full. Removing an assignment does not require the user to
 remain active. Responses are not cached.
+
+An authorized owner can explicitly reconcile up to 20 assignments at a time
+with `POST /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/assignments/reconcile?organizationId=<guid>&moduleCode=<code>`.
+The caller also needs Identity's `Tenant.MembershipRead` permission for the
+target organization; Billing does not store the caller's token for later use.
+The response contains `removed` and a nullable `nextCursor`; supply that cursor
+as `after=<guid>` to continue. Billing asks Identity for the existing membership
+IDs and removes an assignment only when its original membership is absent or
+has been replaced. Identity denial, malformed results, or an outage never count
+as an empty membership set. Billing rechecks authority before deletion, and SQL
+row versions prevent deleting an assignment that changed or was recreated after
+the scan. Repeat from the beginning to pick up concurrent additions. This is an
+explicit, point-in-time cleanup, not automatic synchronization: it retains
+inactive memberships and does not check disabled user status.
 
 These records are **only assignments against the original Checkout proposal**.
 They can be recorded when Checkout is unpaid. They do not prove current Stripe
 quantities, subscription status, payment, continuing Identity membership, or
 access, and must not be used to grant access. Identity checks and Billing writes
 are not atomic; pagination is not a snapshot. Later subscription changes and
-revocation are not synchronized. Authoritative capacity, access decisions, and
-revocation remain unimplemented; do not enable this feature in production.
+automatic revocation are not synchronized. Authoritative capacity, access
+decisions, and revocation remain unimplemented; do not enable this feature in
+production.
+
+The membership-binding migration refuses to run if proposal assignments already
+exist, because it cannot safely infer their Identity membership IDs. Review and
+explicitly resolve those development records before retrying; the migration does
+not delete or silently convert them.
 
 An authorized caller can also request
 `GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/quantity-comparison`.
@@ -581,12 +605,29 @@ false means an explicitly reported metadata object did not contain that marker
 or contained a different value. Null means the observation was unavailable or
 not applicable, including missing metadata and responses without
 a pending update. This response-time observation can be stale and is not proof
-of payment, application, or causation. It excludes Stripe price, customer, item, and
-invoice identifiers. It does not retrieve current Stripe state: the observation
-may be stale, and neither a recorded response nor a missing response establishes
-whether the change applied, generated an invoice, or was paid. No endpoint
-currently creates these change records; this query is groundwork for the future
-workflow, not a way to submit or recover an operation.
+of payment, application, or causation. After all organization checks, the query
+also returns `observedInvoiceCreationEvents`: zero, one, or two, where two means
+at least two matching `invoice.created` events in the signed inbox. The match
+checks the exact change request key and the event's customer and subscription.
+It does not expose the request key or invoice identifier as separate fields. Zero does not mean no
+invoice exists: event delivery can be missing or delayed, and the destination
+must be configured to send `invoice.created`. A positive count is not proof of
+payment, application, or entitlement and never releases the journal fence. If
+exactly one event matches, the query retrieves that invoice from Stripe, checks
+its customer and subscription, and returns `invoice.status` and, for an open
+invoice only, `invoice.hostedUrl` when Stripe supplies one. Multiple matching
+events or no delivered event produce a null invoice observation rather than
+choosing an invoice. The query checks payer and organization authority and
+event uniqueness again after the Stripe request. These checks are not atomic;
+Stripe or Identity state can change immediately afterward. An open invoice or
+hosted page does not prove a pending update will apply. Treat the URL as sensitive,
+do not log or cache it, and let Stripe handle any payment. Invoice retrieval uses
+a 20-second deadline and requires the Stripe key to allow invoice reads. The
+response does not contain a separate Stripe price, customer, item, or invoice ID;
+the hosted URL itself is sensitive. Neither a recorded response nor a missing
+response establishes whether the change applied or was paid. No endpoint
+currently creates these change records; the query does not submit or resolve an
+operation or release its fence.
 The same gate also enables
 `GET /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/changes/{operationId}/quantity-comparison`.
 After the same authorization checks, this reads the current test-mode Stripe
@@ -853,6 +894,20 @@ GitHub plans; verify [environment protection availability](https://docs.github.c
 before relying on this workflow. No registry or Azure deployment is performed
 by local tests.
 
+The manual **Publish development images** workflow can publish the API and
+migration images to GitHub Container Registry, but it does not deploy them or
+run a migration. Before dispatching it from the current `main` commit, configure
+the `development-image-publish` GitHub environment to restrict deployments to
+protected branches and require at least one reviewer who cannot self-approve.
+The workflow requires `PUBLISH` confirmation and successful latest main-branch
+CI, migration-image, and Terraform checks for that commit. It rebuilds both
+images, tests those exact images, scans for fixable high and critical issues,
+then publishes them and reports immutable digests in the job summary. If main
+moves during validation, dispatch again. A failure during publication may leave
+one image in the registry; a failed run is not an approved image pair. Review
+package access, retention, and current GitHub Container Registry charges before
+use. No registry or Azure deployment is performed by local tests.
+
 The backend follows Identity's Azure AD-authenticated remote-state pattern; use
 separate state and restricted access for each environment. Never commit backend
 configuration, state, variable files, credentials, or customer data. Applying
@@ -928,7 +983,7 @@ and uses the `development-migration` GitHub environment. Before enabling it:
    bypass it. Do not grant permissions as part of running this workflow.
 3. Independently review the migration and a verified restorable backup. Verify
    that the exact ACR digest is present and is the trusted migration image for
-   the current `main` commit. The image publication proposal in PR #22 publishes
+	  the current `main` commit. The image publication workflow in PR #22 publishes
    to GHCR, not ACR: it does not transfer the image or establish its ACR
    provenance. Neither a digest nor an image revision label alone proves build
    provenance. Until a trustworthy independent verification of publication,

@@ -57,9 +57,12 @@ public sealed class BillingDbContext : DbContext
         events.Property(stripeEvent => stripeEvent.Reference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
         events.Property(stripeEvent => stripeEvent.EventType).HasMaxLength(255).IsRequired();
         events.Property(stripeEvent => stripeEvent.Payload).IsRequired();
+        events.Property(stripeEvent => stripeEvent.RequestIdempotencyKey).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2")
+            .HasComputedColumnSql("CONVERT(nvarchar(255), JSON_VALUE(CASE WHEN ISJSON([Payload]) = 1 THEN [Payload] ELSE N'{}' END, '$.request.idempotency_key'))", stored: true);
         events.Property(stripeEvent => stripeEvent.ProcessingState).HasMaxLength(16).IsUnicode(false);
         events.Property(stripeEvent => stripeEvent.LastFailureCategory).HasMaxLength(32).IsUnicode(false);
         events.HasIndex(stripeEvent => new { stripeEvent.ProcessingState, stripeEvent.NextAttemptAt, stripeEvent.ReceivedAt });
+        events.HasIndex(stripeEvent => new { stripeEvent.EventType, stripeEvent.RequestIdempotencyKey });
 
         var recoveries = modelBuilder.Entity<StripeWebhookRecoveryAuditRecord>();
         recoveries.ToTable("StripeWebhookRecoveryAudits", table =>
@@ -160,11 +163,13 @@ public sealed class BillingDbContext : DbContext
             table.HasCheckConstraint("CK_SeatAssignments_BillingAccountId_NotEmpty", "[BillingAccountId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_SeatAssignments_OrganizationId_NotEmpty", "[OrganizationId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_SeatAssignments_UserId_NotEmpty", "[UserId] <> '00000000-0000-0000-0000-000000000000'");
+            table.HasCheckConstraint("CK_SeatAssignments_MembershipId_NotEmpty", "[MembershipId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_SeatAssignments_ModuleCode_Trimmed", "LEN([ModuleCode]) > 0 AND DATALENGTH([ModuleCode]) = DATALENGTH(LTRIM(RTRIM([ModuleCode])))");
         });
         assignments.HasKey(item => new { item.SessionReference, item.OrganizationId, item.ModuleCode, item.UserId });
         assignments.Property(item => item.SessionReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
         assignments.Property(item => item.ModuleCode).HasMaxLength(100).UseCollation("Latin1_General_100_BIN2");
+        assignments.Property(item => item.Version).IsRowVersion();
         assignments.HasOne<CheckoutCompletionRecord>().WithMany().HasForeignKey(item => new { item.BillingAccountId, item.SessionReference })
             .HasPrincipalKey(item => new { item.BillingAccountId, item.SessionReference }).OnDelete(DeleteBehavior.Restrict);
         assignments.HasOne<BillingOrganizationRecord>().WithMany().HasForeignKey(item => new { item.BillingAccountId, item.OrganizationId })

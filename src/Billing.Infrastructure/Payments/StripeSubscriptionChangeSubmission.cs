@@ -162,11 +162,7 @@ internal sealed class StripeSubscriptionChangeSubmitter : ISubscriptionChangeSub
     /// <param name="client">The configured Stripe client.</param>
     internal StripeSubscriptionChangeSubmitter(IStripeClient client)
     {
-        ArgumentNullException.ThrowIfNull(client);
-        var key = client.ApiKey;
-        if (string.IsNullOrWhiteSpace(key) || key.Length <= 8 || key.Any(char.IsWhiteSpace) ||
-            !(key.StartsWith("sk_test_", StringComparison.Ordinal) || key.StartsWith("rk_test_", StringComparison.Ordinal)))
-            throw new InvalidOperationException("Subscription change submissions require a Stripe test-mode key.");
+        StripeOperationHelpers.RequireTestClient(client);
         this.client = client;
     }
 

@@ -44,9 +44,15 @@ public sealed class SeatAssignmentService
         Validate(accountId, sessionReference, organizationId, moduleCode, userId);
         if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
             return null;
-        if (!await members.IsActiveMemberAsync(organizationId, userId, accessToken, cancellationToken))
+        var membershipId = await members.FindActiveMembershipIdAsync(organizationId, userId, accessToken, cancellationToken);
+        if (membershipId is null || membershipId == Guid.Empty)
             throw new BillingAccountAccessException();
-        return await assignments.AssignAsync(accountId, sessionReference, organizationId, moduleCode, userId, cancellationToken);
+        if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
+            return null;
+        var currentMembershipId = await members.FindActiveMembershipIdAsync(organizationId, userId, accessToken, cancellationToken);
+        if (currentMembershipId != membershipId)
+            throw new BillingAccountAccessException();
+        return await assignments.AssignAsync(accountId, sessionReference, organizationId, moduleCode, userId, membershipId.Value, cancellationToken);
     }
 
     /// <summary>Removes an assignment without requiring the target user to remain active.</summary>
@@ -82,6 +88,40 @@ public sealed class SeatAssignmentService
         if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
             return null;
         return await assignments.ListAsync(accountId, sessionReference, organizationId, moduleCode, after, cancellationToken);
+    }
+
+    /// <summary>Removes unchanged assignments whose original Identity membership no longer exists.</summary>
+    /// <remarks>This explicit bounded operation does not synchronize disabled users, grant access, or reserve Identity state.</remarks>
+    /// <param name="accountId">The paying account.</param>
+    /// <param name="sessionReference">The recorded Checkout session.</param>
+    /// <param name="organizationId">The linked organization.</param>
+    /// <param name="moduleCode">The application module code.</param>
+    /// <param name="after">The prior user cursor, or null.</param>
+    /// <param name="accessToken">The independently validated caller token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The bounded cleanup result, or null when the authorized proposal is unavailable.</returns>
+    public async Task<SeatMembershipReconciliation?> ReconcileMembershipsAsync(Guid accountId, string sessionReference, Guid organizationId,
+        string moduleCode, Guid? after, string accessToken, CancellationToken cancellationToken)
+    {
+        Validate(accountId, sessionReference, organizationId, moduleCode, after);
+        if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
+            return null;
+        var page = await assignments.ListBindingsAsync(accountId, sessionReference, organizationId, moduleCode, after, cancellationToken);
+        if (page is null)
+            return null;
+        if (page.Bindings.Count == 0)
+            return new SeatMembershipReconciliation(0, page.NextCursor);
+        var users = page.Bindings.Select(item => item.UserId).ToArray();
+        var current = await members.FindExistingMembershipIdsAsync(organizationId, users, accessToken, cancellationToken);
+        if (current.Any(item => !users.Contains(item.Key) || item.Value == Guid.Empty))
+            throw new InvalidDataException("Identity returned unexpected membership bindings.");
+        var orphaned = page.Bindings.Where(item => !current.TryGetValue(item.UserId, out var membershipId) || membershipId != item.MembershipId).ToArray();
+        if (orphaned.Length == 0)
+            return new SeatMembershipReconciliation(0, page.NextCursor);
+        if (!await HasAuthorizedProposalAsync(accountId, sessionReference, organizationId, moduleCode, accessToken, cancellationToken))
+            return null;
+        var removed = await assignments.RemoveBindingsAsync(accountId, sessionReference, organizationId, moduleCode, orphaned, cancellationToken);
+        return removed is null ? null : new SeatMembershipReconciliation(removed.Value, page.NextCursor);
     }
 
     private async Task<bool> HasAuthorizedProposalAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode,
