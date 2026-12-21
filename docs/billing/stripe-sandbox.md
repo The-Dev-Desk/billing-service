@@ -218,6 +218,33 @@ enabled. The worker handles only the event types described in the
 [local development guide](contributing.md); a webhook acknowledgement is not
 confirmation of payment or entitlement.
 
+## Subscription-change sandbox observations
+
+On 2026-12-20, isolated test customers were used to exercise Stripe directly
+with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
+
+- Adding a second recurring product with `pending_if_incomplete` and
+  `always_invoice` produced a paid test invoice and two subscription items.
+  Repeating the same request with the same idempotency key returned the same
+  invoice reference.
+- After switching to Stripe's `pm_card_chargeCustomerFail` test payment
+  method, a quantity increase returned a pending update while the current
+  quantity remained unchanged. The pending metadata included the submitted
+  operation marker.
+- Paying that pending test invoice with the successful test payment method
+  cleared the pending update, applied the quantity, and placed the marker in
+  the subscription metadata.
+
+These observations do not prove that a later operation was authorized, paid,
+or caused by Billing. Metadata is mutable and provider state can change. They
+do not test the Billing API's mutation, Checkout, portal, webhook processing,
+or entitlement enforcement, all of which still require their own end-to-end
+verification. Synthetic customers were deleted after the tests; Stripe can
+retain associated test invoices or other sandbox artifacts. Stripe documents
+that ordinary decline cards cannot be attached to a customer; use its
+[decline-after-attaching test method](https://docs.stripe.com/testing) when
+reproducing a failed charge on an existing subscription.
+
 ## Keep these features off
 
 - Leave Checkout recovery off; the current replacement flow rejects
