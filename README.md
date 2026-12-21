@@ -45,7 +45,7 @@ validation endpoint. No real Stripe account is needed to run the test suite.
 - [Local development and contributions](docs/billing/contributing.md)
 
 The documentation site uses Zensical, like Identity. See the contribution
-guide for build and hosting instructions.
+guide for build and hosting instructions and the undeployed Azure foundation.
 
 ## Security
 
