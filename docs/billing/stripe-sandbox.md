@@ -243,6 +243,12 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
   the paid change. After recovery, it also returned `invoice.paid` and
   `customer.subscription.pending_update_applied` events. In that run, the
   applied event did not carry the original submission key.
+- On 2026-12-21, a newly created, paid one-item subscription's initial invoice
+  contained a non-proration line with the matching subscription item and price,
+  integer and decimal quantities, and the same period as the subscription item.
+  Stripe [documents invoice line periods and pagination](https://docs.stripe.com/api/invoice-line-item/object);
+  this single observation does not establish how to reconcile prorations,
+  later changes, refunds, or multiple invoice pages.
 
 These observations do not prove that a later operation was authorized, paid,
 or caused by Billing. Metadata is mutable and provider state can change. They

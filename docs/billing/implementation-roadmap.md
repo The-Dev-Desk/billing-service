@@ -78,6 +78,9 @@ backward compatibility: the service has not been deployed.
   paid capacity for an allocation or establish continuing access. Current
   allocations, membership revocation, and subscription-change reconciliation
   still need a coordinated design before an access endpoint can be exposed.
+- A separate sandbox assertion checked the matching item, price, quantity, and
+  billing period on a paid initial invoice line. It does not resolve prorations,
+  subsequent updates, refunds, or pagination and is not an entitlement decision.
 - An unregistered Identity reader can resolve the authenticated user's active
   organization membership and local user identifier through Identity's existing
   current-user endpoints. Both requests share a bounded deadline. These separate

@@ -87,6 +87,26 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal("paid", billingState.LatestInvoice.Status);
             var matchesLatestInvoice = string.Equals(original.LatestInvoiceId, billingState.LatestInvoice.Reference, StringComparison.Ordinal);
             Assert.True(matchesLatestInvoice, "The observed invoice was not the subscription's latest invoice.");
+            var initialInvoice = await ProviderAsync(() => invoices.GetAsync(original.LatestInvoiceId, cancellationToken: token), "initial invoice lookup");
+            Assert.Equal("paid", initialInvoice.Status);
+            Assert.NotNull(initialInvoice.Lines);
+            Assert.False(initialInvoice.Lines.HasMore);
+            var initialLine = Assert.Single(initialInvoice.Lines.Data);
+            Assert.True(initialLine.RawJsonElement is { ValueKind: JsonValueKind.Object });
+            var line = initialLine.RawJsonElement!.Value;
+            var parent = line.GetProperty("parent");
+            Assert.Equal("subscription_item_details", parent.GetProperty("type").GetString());
+            var itemDetails = parent.GetProperty("subscription_item_details");
+            Assert.False(itemDetails.GetProperty("proration").GetBoolean());
+            Assert.True(SameValue(originalItem.Id, itemDetails.GetProperty("subscription_item").GetString()), "Invoice line item did not match the subscription item.");
+            Assert.True(SameValue(firstPrice, line.GetProperty("pricing").GetProperty("price_details").GetProperty("price").GetString()),
+                "Invoice line price did not match the subscription price.");
+            Assert.Equal(1, line.GetProperty("quantity").GetInt64());
+            Assert.Equal("1", line.GetProperty("quantity_decimal").GetString());
+            var period = line.GetProperty("period");
+            var itemData = originalItem.RawJsonElement!.Value;
+            Assert.Equal(itemData.GetProperty("current_period_start").GetInt64(), period.GetProperty("start").GetInt64());
+            Assert.Equal(itemData.GetProperty("current_period_end").GetInt64(), period.GetProperty("end").GetInt64());
 
             var accountId = Guid.NewGuid();
             var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
@@ -183,6 +203,8 @@ public sealed class StripeSubscriptionChangeSandboxTests
             }
         }
     }
+
+    private static bool SameValue(string? expected, string? actual) => string.Equals(expected, actual, StringComparison.Ordinal);
 
     private static string RequiredSetting(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value && value == value.Trim()
         ? value : throw new InvalidOperationException($"The required sandbox setting {name} is missing or invalid.");
