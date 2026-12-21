@@ -107,6 +107,16 @@ public sealed class StripeSubscriptionChangeSandboxTests
             var itemData = originalItem.RawJsonElement!.Value;
             Assert.Equal(itemData.GetProperty("current_period_start").GetInt64(), period.GetProperty("start").GetInt64());
             Assert.Equal(itemData.GetProperty("current_period_end").GetInt64(), period.GetProperty("end").GetInt64());
+            var lineSource = new StripeSeatInvoiceLineSource(client);
+            var initialObservation = await ProviderAsync(() => lineSource.GetAsync(customer.Id, original.Id, initialInvoice.Id, token), "initial invoice-line observation");
+            Assert.False(initialObservation.HasOtherLines);
+            var observedInitial = Assert.Single(initialObservation.Lines);
+            Assert.True(SameValue(originalItem.Id, observedInitial.ItemReference), "Observed initial item did not match.");
+            Assert.True(SameValue(firstPrice, observedInitial.PriceReference), "Observed initial price did not match.");
+            Assert.False(observedInitial.IsProration);
+            Assert.Equal(1, observedInitial.Quantity);
+            Assert.Equal(period.GetProperty("start").GetInt64(), observedInitial.PeriodStart.ToUnixTimeSeconds());
+            Assert.Equal(period.GetProperty("end").GetInt64(), observedInitial.PeriodEnd.ToUnixTimeSeconds());
 
             var accountId = Guid.NewGuid();
             var paidRequest = new StripeSubscriptionChangeSubmission(accountId, Guid.NewGuid(), customer.Id, original.Id,
@@ -155,6 +165,13 @@ public sealed class StripeSubscriptionChangeSandboxTests
             Assert.Equal("1", addedLine.GetProperty("quantity_decimal").GetString());
             Assert.Equal(secondItem.RawJsonElement!.Value.GetProperty("current_period_end").GetInt64(),
                 addedLine.GetProperty("period").GetProperty("end").GetInt64());
+            var addedObservation = await ProviderAsync(() => lineSource.GetAsync(customer.Id, original.Id, paidInvoice.Id, token), "added invoice-line observation");
+            Assert.False(addedObservation.HasOtherLines);
+            var observedAdded = Assert.Single(addedObservation.Lines);
+            Assert.True(SameValue(secondItem.Id, observedAdded.ItemReference), "Observed added item did not match.");
+            Assert.True(SameValue(secondPrice, observedAdded.PriceReference), "Observed added price did not match.");
+            Assert.True(observedAdded.IsProration);
+            Assert.Equal(1, observedAdded.Quantity);
 
             var decline = await ProviderAsync(() => methods.AttachAsync("pm_card_chargeCustomerFail",
                 new PaymentMethodAttachOptions { Customer = customer.Id }, cancellationToken: token), "decline test method attachment");
@@ -205,6 +222,17 @@ public sealed class StripeSubscriptionChangeSandboxTests
             }
             Assert.Contains(recoveredInvoice.Lines.Data, item => item.Amount < 0 && item.RawJsonElement!.Value.GetProperty("quantity_decimal").GetString() == "1");
             Assert.Contains(recoveredInvoice.Lines.Data, item => item.Amount > 0 && item.RawJsonElement!.Value.GetProperty("quantity_decimal").GetString() == "2");
+            var recoveredObservation = await ProviderAsync(() => lineSource.GetAsync(customer.Id, original.Id, recoveredInvoice.Id, token), "recovered invoice-line observation");
+            Assert.False(recoveredObservation.HasOtherLines);
+            Assert.Equal(2, recoveredObservation.Lines.Count);
+            Assert.All(recoveredObservation.Lines, item =>
+            {
+                Assert.True(SameValue(firstItem.Id, item.ItemReference), "Observed recovered item did not match.");
+                Assert.True(SameValue(firstPrice, item.PriceReference), "Observed recovered price did not match.");
+                Assert.True(item.IsProration);
+            });
+            Assert.Contains(recoveredObservation.Lines, item => item.Amount < 0 && item.Quantity == 1);
+            Assert.Contains(recoveredObservation.Lines, item => item.Amount > 0 && item.Quantity == 2);
             Assert.True(recovered.Metadata.TryGetValue(StripeSubscriptionChangeSubmission.OperationMarkerKey, out var marker) &&
                 string.Equals(pendingRequest.OperationMarker, marker, StringComparison.Ordinal));
             var pendingKey = StripeOperationHelpers.Request("subscription-change", accountId, pendingRequest.OperationId).IdempotencyKey;

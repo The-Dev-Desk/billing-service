@@ -78,9 +78,13 @@ backward compatibility: the service has not been deployed.
   paid capacity for an allocation or establish continuing access. Current
   allocations, membership revocation, and subscription-change reconciliation
   still need a coordinated design before an access endpoint can be exposed.
-- A separate sandbox assertion checked the matching item, price, quantity, and
-  billing period on a paid initial invoice line. It does not resolve prorations,
-  subsequent updates, refunds, or pagination and is not an entitlement decision.
+- An unregistered test-mode invoice-line reader checks invoice ownership and
+  records subscription item, invoice item, price, integral quantity, signed
+  amount, proration flag, and period. It rejects incomplete pages and invoices
+  exceeding 100 lines, and flags separate invoice-item lines. Synthetic sandbox
+  tests exercised an initial charge, an added item, and a recovered quantity
+  increase. These separate reads are not atomic and do not resolve prorations,
+  subsequent updates, refunds, or paid access.
 - An unregistered Identity reader can resolve the authenticated user's active
   organization membership and local user identifier through Identity's existing
   current-user endpoints. Both requests share a bounded deadline. These separate

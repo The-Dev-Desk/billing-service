@@ -250,6 +250,9 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
   proration line matching that item's price, quantity, and period end.
   The recovered quantity increase produced a credit line for the original
   quantity and a debit line for the new quantity, both tied to the same item.
+  An unregistered test-mode reader separately retrieved the invoice and its
+  complete line page in these scenarios. It refuses more than 100 lines or an
+  incomplete page; the separate provider reads are not atomic.
   Stripe [documents invoice line periods and pagination](https://docs.stripe.com/api/invoice-line-item/object);
   this single observation does not establish how to reconcile prorations,
   later changes, refunds, or multiple invoice pages.
