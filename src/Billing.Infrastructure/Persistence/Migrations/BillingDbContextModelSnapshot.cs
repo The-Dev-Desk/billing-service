@@ -104,6 +104,7 @@ namespace Billing.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("PaymentStatus")
+                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)")
                         .UseCollation("Latin1_General_100_BIN2");
@@ -136,7 +137,7 @@ namespace Billing.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_CheckoutCompletions_OperationId_NotEmpty", "[OperationId] <> '00000000-0000-0000-0000-000000000000'");
 
-                            t.HasCheckConstraint("CK_CheckoutCompletions_PaymentStatus", "[PaymentStatus] IS NULL OR ([PaymentStatus] = N'paid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'paid')) OR ([PaymentStatus] = N'unpaid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'unpaid')) OR ([PaymentStatus] = N'no_payment_required' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'no_payment_required'))");
+                            t.HasCheckConstraint("CK_CheckoutCompletions_PaymentStatus", "([PaymentStatus] = N'paid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'paid')) OR ([PaymentStatus] = N'unpaid' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'unpaid')) OR ([PaymentStatus] = N'no_payment_required' AND DATALENGTH([PaymentStatus]) = DATALENGTH(N'no_payment_required'))");
                         });
                 });
 
@@ -253,123 +254,6 @@ namespace Billing.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ExternalOperations_OperationId_NotEmpty", "[OperationId] <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("CK_ExternalOperations_Result", "([ResultReference] IS NULL AND [ResultUrl] IS NULL) OR ([ResultReference] IS NOT NULL AND [LeaseId] IS NULL AND (([Kind] = 1 AND [ResultUrl] IS NULL) OR ([Kind] = 2 AND [ResultUrl] IS NOT NULL)))");
-                        });
-                });
-
-            modelBuilder.Entity("Billing.Infrastructure.Persistence.InvoiceSnapshotRecord", b =>
-                {
-                    b.Property<string>("Reference")
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<long>("AmountDue")
-                        .HasColumnType("bigint");
-
-                    b.Property<long>("AmountPaid")
-                        .HasColumnType("bigint");
-
-                    b.Property<Guid>("BillingAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<string>("CustomerReference")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<string>("LastEventReference")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<DateTimeOffset>("RefreshedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<string>("SubscriptionReference")
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.HasKey("Reference");
-
-                    b.HasIndex("BillingAccountId");
-
-                    b.HasIndex("LastEventReference");
-
-                    b.ToTable("InvoiceSnapshots", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_InvoiceSnapshots_Amounts", "[AmountDue] >= 0 AND [AmountPaid] >= 0");
-                        });
-                });
-
-            modelBuilder.Entity("Billing.Infrastructure.Persistence.PaymentIntentSnapshotRecord", b =>
-                {
-                    b.Property<string>("Reference")
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<long>("Amount")
-                        .HasColumnType("bigint");
-
-                    b.Property<long>("AmountReceived")
-                        .HasColumnType("bigint");
-
-                    b.Property<Guid>("BillingAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<string>("CustomerReference")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<string>("LastEventReference")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<DateTimeOffset>("RefreshedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.HasKey("Reference");
-
-                    b.HasIndex("BillingAccountId");
-
-                    b.HasIndex("LastEventReference");
-
-                    b.ToTable("PaymentIntentSnapshots", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_PaymentIntentSnapshots_Amounts", "[Amount] >= 0 AND [AmountReceived] >= 0");
                         });
                 });
 
@@ -595,66 +479,6 @@ namespace Billing.Infrastructure.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("Billing.Infrastructure.Persistence.SubscriptionSnapshotRecord", b =>
-                {
-                    b.Property<string>("Reference")
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<Guid>("BillingAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTime?>("CancelAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<bool>("CancelAtPeriodEnd")
-                        .HasColumnType("bit");
-
-                    b.Property<DateTime?>("CanceledAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<string>("CustomerReference")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<bool?>("HasPendingUpdate")
-                        .HasColumnType("bit");
-
-                    b.Property<string>("LastEventReference")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("nvarchar(255)")
-                        .UseCollation("Latin1_General_100_BIN2");
-
-                    b.Property<DateTimeOffset?>("PendingUpdateExpiresAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<DateTimeOffset>("RefreshedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<DateTime?>("TrialEnd")
-                        .HasColumnType("datetime2");
-
-                    b.HasKey("Reference");
-
-                    b.HasIndex("BillingAccountId");
-
-                    b.HasIndex("LastEventReference");
-
-                    b.ToTable("SubscriptionSnapshots", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_SubscriptionSnapshots_PendingUpdate", "([HasPendingUpdate] IS NOT NULL AND [HasPendingUpdate] = 1 AND [PendingUpdateExpiresAt] IS NOT NULL) OR (([HasPendingUpdate] IS NULL OR [HasPendingUpdate] = 0) AND [PendingUpdateExpiresAt] IS NULL)");
-                        });
-                });
-
             modelBuilder.Entity("Billing.Infrastructure.Persistence.BillingOrganizationRecord", b =>
                 {
                     b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
@@ -703,36 +527,6 @@ namespace Billing.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Billing.Infrastructure.Persistence.InvoiceSnapshotRecord", b =>
-                {
-                    b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
-                        .WithMany()
-                        .HasForeignKey("BillingAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Billing.Infrastructure.Persistence.StripeWebhookRecord", null)
-                        .WithMany()
-                        .HasForeignKey("LastEventReference")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Billing.Infrastructure.Persistence.PaymentIntentSnapshotRecord", b =>
-                {
-                    b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
-                        .WithMany()
-                        .HasForeignKey("BillingAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Billing.Infrastructure.Persistence.StripeWebhookRecord", null)
-                        .WithMany()
-                        .HasForeignKey("LastEventReference")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("Billing.Infrastructure.Persistence.RefundSnapshotRecord", b =>
                 {
                     b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
@@ -762,21 +556,6 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
                         .WithMany()
                         .HasForeignKey("BillingAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Billing.Infrastructure.Persistence.SubscriptionSnapshotRecord", b =>
-                {
-                    b.HasOne("Billing.Infrastructure.Persistence.BillingAccountRecord", null)
-                        .WithMany()
-                        .HasForeignKey("BillingAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Billing.Infrastructure.Persistence.StripeWebhookRecord", null)
-                        .WithMany()
-                        .HasForeignKey("LastEventReference")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

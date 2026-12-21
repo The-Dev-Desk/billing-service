@@ -843,7 +843,7 @@ public sealed class BillingAccountEndpointTests
             {
                 SessionReference = session.Reference, BillingAccountId = account.Id, CustomerReference = gateway.CustomerReference,
                 SubscriptionReference = subscription, OperationId = checkoutRecord.OperationId, RequestData = checkoutRecord.RequestData,
-                RefreshedAt = now, LastEventReference = eventId
+                 RefreshedAt = now, LastEventReference = eventId, PaymentStatus = "unpaid"
             });
             await context.SaveChangesAsync();
         }

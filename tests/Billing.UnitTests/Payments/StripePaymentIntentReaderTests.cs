@@ -95,42 +95,10 @@ public sealed class StripePaymentIntentReaderTests
         Assert.Null(handler.Path);
     }
 
-    /// <summary>Retrieves a current test-mode payment intent with its customer association.</summary>
-    [Fact]
-    public async Task GetState_MapsCurrentPaymentIntent()
-    {
-        using var handler = new RecordingHandler($"{{{ValidIntent}}}");
-        var state = await StateSource(handler).GetAsync("pi_test_1", CancellationToken.None);
-        Assert.Equal("/v1/payment_intents/pi_test_1", handler.Path);
-        Assert.Equal("cus_test_1", state.CustomerReference);
-        Assert.Equal("succeeded", state.PaymentIntent.Status);
-        Assert.Equal(1000, state.PaymentIntent.AmountReceived);
-    }
-
-    /// <summary>Rejects a provider state response that cannot be safely associated with the requested test-mode intent.</summary>
-    /// <param name="original">The valid JSON field to replace.</param>
-    /// <param name="replacement">The invalid JSON field.</param>
-    [Theory]
-    [InlineData("\"id\":\"pi_test_1\"", "\"id\":\"pi_other\"")]
-    [InlineData("\"customer\":\"cus_test_1\",", "")]
-    [InlineData("\"livemode\":false,", "")]
-    [InlineData("\"livemode\":false", "\"livemode\":true")]
-    public async Task GetState_RejectsInvalidProviderState(string original, string replacement)
-    {
-        using var handler = new RecordingHandler($"{{{ValidIntent.Replace(original, replacement, StringComparison.Ordinal)}}}");
-        await Assert.ThrowsAsync<InvalidDataException>(() => StateSource(handler).GetAsync("pi_test_1", CancellationToken.None));
-    }
-
     private static StripePaymentIntentReader Reader(HttpMessageHandler handler)
     {
         var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
         return new StripePaymentIntentReader(new StripeClient("sk_test_not_a_real_key", httpClient: http));
-    }
-
-    private static StripePaymentIntentStateSource StateSource(HttpMessageHandler handler)
-    {
-        var http = new SystemNetHttpClient(new HttpClient(handler), maxNetworkRetries: 0);
-        return new StripePaymentIntentStateSource(new StripeClient("sk_test_not_a_real_key", httpClient: http));
     }
 
     private sealed class RecordingHandler(string response) : HttpMessageHandler

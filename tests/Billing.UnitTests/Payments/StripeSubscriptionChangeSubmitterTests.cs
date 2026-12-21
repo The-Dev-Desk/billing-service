@@ -68,6 +68,19 @@ public sealed class StripeSubscriptionChangeSubmitterTests
         Assert.NotEqual(original, Canonical(account, operation, "cus_test", "sub_test", [new("si_old", null, 5, false)]));
     }
 
+    /// <summary>Keeps the exact version-two canonical representation and generated metadata stable.</summary>
+    [Fact]
+    public void Submission_UsesVersionTwoCanonicalBytes()
+    {
+        var account = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var operation = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var request = new StripeSubscriptionChangeSubmission(account, operation, "cus_test", "sub_test",
+            [new("si_old", null, 4, false)]);
+        const string expected = "{\"version\":2,\"accountId\":\"11111111-2222-3333-4444-555555555555\",\"operationId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"customerReference\":\"cus_test\",\"subscriptionReference\":\"sub_test\",\"paymentBehavior\":\"pending_if_incomplete\",\"prorationBehavior\":\"always_invoice\",\"operationMetadata\":{\"key\":\"billing_change_operation\",\"value\":\"11111111222233334444555555555555:aaaaaaaabbbbccccddddeeeeeeeeeeee\"},\"items\":[{\"ItemReference\":\"si_old\",\"PriceReference\":null,\"Quantity\":4,\"Deleted\":false}]}";
+        Assert.Equal(expected, request.CanonicalData);
+        Assert.Equal(expected, StripeSubscriptionChangeSubmission.Restore(expected).CanonicalData);
+    }
+
     /// <summary>Restores the exact provider request for an idempotent retry without reading current subscription state.</summary>
     [Fact]
     public async Task Submission_RestoresExactProviderRequest()
@@ -85,9 +98,9 @@ public sealed class StripeSubscriptionChangeSubmitterTests
         Assert.Equal(first.Body, replay.Body);
     }
 
-    /// <summary>Replays version-one journal entries without introducing new metadata into the provider request.</summary>
+    /// <summary>Rejects formerly canonical version-one provider requests instead of replaying them.</summary>
     [Fact]
-    public async Task Submission_RestoresLegacyRequestWithoutMetadata()
+    public void Submission_RejectsVersionOneRequest()
     {
         var account = Guid.NewGuid();
         var operation = Guid.NewGuid();
@@ -103,22 +116,7 @@ public sealed class StripeSubscriptionChangeSubmitterTests
             prorationBehavior = "always_invoice",
             items
         });
-        var restored = StripeSubscriptionChangeSubmission.Restore(data);
-        Assert.Equal(1, restored.Version);
-        Assert.Null(restored.OperationMarker);
-        Assert.Equal(data, restored.CanonicalData);
-        using var handler = new Handler(Response);
-        await Submitter(handler).SubmitAsync(restored, CancellationToken.None);
-        Assert.Equal($"billing:subscription-change:{account:N}:{operation:N}", handler.IdempotencyKey);
-        Assert.DoesNotContain("metadata", handler.Body, StringComparison.Ordinal);
-        Assert.Contains("items[0][id]=si_old", handler.Body);
-        Assert.Contains("items[0][quantity]=4", handler.Body);
-        var metadata = $"\"metadata\":{{\"billing_change_operation\":\"{account:N}:{operation:N}\"}}";
-        using var pending = new Handler(Response.Replace("\"pending_update\":null", $"\"pending_update\":{{\"expires_at\":1900000000,{metadata}}}", StringComparison.Ordinal));
-        var observation = await Submitter(pending).SubmitAsync(restored, CancellationToken.None);
-        Assert.True(observation.HasPendingUpdate);
-        Assert.Null(observation.PendingMarkerMatches);
-        Assert.DoesNotContain("metadata", pending.Body, StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => StripeSubscriptionChangeSubmission.Restore(data));
     }
 
     /// <summary>Rejects persisted requests that are unsupported, malformed, or not canonical.</summary>
@@ -131,6 +129,7 @@ public sealed class StripeSubscriptionChangeSubmitterTests
         {
             "{",
             original + " ",
+            original.Replace("\"version\":2", "\"version\":1", StringComparison.Ordinal),
             original.Replace("\"version\":2", "\"version\":3", StringComparison.Ordinal),
             original.Replace("\"version\":2", "\"version\":2,\"version\":2", StringComparison.Ordinal),
             original.Replace("\"always_invoice\"", "\"none\"", StringComparison.Ordinal),

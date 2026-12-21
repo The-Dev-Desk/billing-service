@@ -21,8 +21,8 @@ internal sealed class CheckoutCompletionRecord
     /// <summary>Gets or sets the original canonical proposal; it is not an entitlement.</summary>
     public string RequestData { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the last observed Checkout payment status, or null for an older record.</summary>
-    public string? PaymentStatus { get; set; }
+    /// <summary>Gets or sets the last observed Checkout payment status.</summary>
+    public string PaymentStatus { get; set; } = string.Empty;
 
     /// <summary>Gets or sets when the provider state was last verified.</summary>
     public DateTimeOffset RefreshedAt { get; set; }

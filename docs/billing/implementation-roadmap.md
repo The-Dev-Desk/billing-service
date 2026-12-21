@@ -1,0 +1,65 @@
+# Billing API implementation roadmap
+
+This roadmap records the agreed work for completing the Billing API. Update the
+status and verification evidence as work progresses. A completed phase must be
+implemented and verified; a successful build or an accepted webhook alone does
+not establish that a billing workflow is complete.
+
+The client application is out of scope. Use Stripe for prices, billing
+calculations, payments, invoices, and supported hosted self-service. Billing
+owns payer authorization, organization and user seat allocation, and reliable
+coordination with Stripe and Identity. Do not retain legacy behavior solely for
+backward compatibility: the service has not been deployed.
+
+| Phase | Status | Completion criteria |
+| --- | --- | --- |
+| 1. Foundation | Complete | Reviewed Stripe overlap and the simplification changes; the solution build, 306 unit tests, 168 integration tests, strict documentation build, and EF model check passed. |
+| 2. Sandbox lifecycle | In progress | Verify signed webhook delivery and processing, authorized Checkout and payment-method updates, and cancellation in Stripe test mode. |
+| 3. Seats and access | Not complete | Define and implement organization/module seat assignments, Identity membership synchronization, and enforceable access; evaluate Stripe Entitlements. |
+| 4. Subscription changes | Not complete | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. |
+| 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
+| 6. Release hardening | Not complete | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. |
+| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and document API contracts for the future client. |
+
+## Current state and next steps
+
+- The Stripe test prices and the configured payment-method portal were checked
+  against the sandbox. A separate local database has the clean initial migration.
+- Identity trust settings were copied to Billing's local User Secrets. Identity's
+  Development settings leave tenant MFA enforcement off unless overridden;
+  Billing requires recent MFA evidence. Do not weaken this check for testing.
+- Stripe CLI forwarding was verified with an isolated, temporary local host:
+  a signed test Checkout event reached the inbox and the worker scheduled a
+  retry because the CLI fixture had no Billing Checkout association. This is
+  not successful reconciliation of an authorized Checkout. The temporary host
+	and forwarder were stopped, and their signing secret was not persisted. The
+  sandbox had no Stripe v1 webhook endpoints or v2 event destinations when
+  inspected; forwarding or a new destination is still needed for delivery.
+- A real Checkout payment and a complete portal lifecycle have not been
+  verified. Subscription changes, seat enforcement, and entitlement handling are
+  not implemented. Routes remain Development-only and test-mode-only.
+- Next, use an authorized Identity test user with recent MFA and an organization
+  to verify a real Billing-created Checkout, payment-method update, cancellation,
+  and successful reconciliation. Do not alter another process or delete an
+  existing database to perform these tests.
+- Identity's reference infrastructure uses Terraform with separate environment
+  state, managed identities and Key Vault, and GitHub Actions OIDC with protected
+  deployment environments. Database migration is a separately approved workflow.
+  Treat those files as patterns, not proof that Billing infrastructure is deployed.
+- [Pull request #3](https://github.com/The-Dev-Desk/billing-service/pull/3)
+  proposes a container CI build and smoke test. The image was built locally, and
+  its exact CI script passed both normal and negative checks. Terraform, Azure
+  deployment, and the rest of phase 7 remain incomplete.
+
+## Delivery and cost guardrails
+
+Use the established short-lived branch and pull-request workflow and commit
+coherent, verified milestones. Preserve unrelated working-tree changes and never
+commit secrets or customer data. Follow Identity's established patterns where
+they apply, without adding unnecessary services. Use SendGrid only if the API
+actually needs email that Stripe does not already provide.
+
+Stripe processing, Billing, optional features, and Azure resources may incur
+costs. Verify pricing for the account, region, and contract before enabling a
+paid feature or provisioning resources; do not assume Stripe features reduce
+fees. Keep live billing and Azure deployment disabled until explicitly approved.

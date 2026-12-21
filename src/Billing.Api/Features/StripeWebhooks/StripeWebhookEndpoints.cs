@@ -20,14 +20,8 @@ internal static class StripeWebhookEndpoints
         builder.Services.AddSingleton<IWebhookVerifier>(services => new StripeWebhookVerifier(
             services.GetRequiredService<IConfiguration>()["Billing:Stripe:WebhookSecret"]!, false));
         builder.Services.AddScoped<IWebhookInbox, StripeWebhookInbox>();
-        builder.Services.AddSingleton<ISubscriptionStateSource, StripeSubscriptionStateSource>();
-        builder.Services.AddSingleton<IInvoiceStateSource, StripeInvoiceStateSource>();
-        builder.Services.AddSingleton<IPaymentIntentStateSource, StripePaymentIntentStateSource>();
         builder.Services.AddSingleton<IRefundStateSource, StripeRefundStateSource>();
         builder.Services.AddSingleton<IDisputeStateSource, StripeDisputeStateSource>();
-        builder.Services.AddScoped<ISubscriptionEventProcessor, SubscriptionEventProcessor>();
-        builder.Services.AddScoped<IInvoiceEventProcessor, InvoiceEventProcessor>();
-        builder.Services.AddScoped<IPaymentIntentEventProcessor, PaymentIntentEventProcessor>();
         builder.Services.AddScoped<IRefundEventProcessor, RefundEventProcessor>();
         builder.Services.AddScoped<IDisputeEventProcessor, DisputeEventProcessor>();
         builder.Services.AddScoped<ICheckoutCompletionEventProcessor, CheckoutCompletionEventProcessor>();
@@ -43,7 +37,7 @@ internal static class StripeWebhookEndpoints
         {
             if (!app.Environment.IsDevelopment() || !app.Configuration.GetValue<bool>("Billing:Webhooks:Enabled") ||
                 !app.Configuration.GetValue<bool>("Billing:Accounts:Enabled"))
-                throw new InvalidOperationException("Subscription reconciliation requires Development webhook and payer endpoints.");
+                throw new InvalidOperationException("Webhook reconciliation requires Development webhook and payer endpoints.");
             CheckoutEndpoints.RequireTestStripeKey(app.Configuration);
         }
         if (!app.Configuration.GetValue<bool>("Billing:Webhooks:Enabled"))

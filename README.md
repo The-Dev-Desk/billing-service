@@ -8,8 +8,8 @@ There is no client application in this repository.
 > **Not production-ready.** A Stripe adapter and SQL persistence foundation
 > exist, including opt-in test-mode Checkout, payment-method update, subscription,
 > invoice, invoice-payment, payment-intent, refund, and dispute query workflows. These and the payer and webhook endpoints are available only in Development.
-> Test-mode expired-session replacement, a restricted cancellation flow, and an optional worker for subscription
-> and selected Checkout completion, invoice, payment-intent, refund, and dispute events are available. Complete payment reconciliation,
+> Test-mode expired-session replacement, a restricted cancellation flow, and an optional worker for selected
+> Checkout completion, refund, and dispute events are available. Complete payment reconciliation,
 > subscription changes, seat enforcement, and entitlements are not implemented. A separate test-mode invoice preview does not apply changes;
 > an opt-in change-status query only reads journaled attempts and does not establish payment or application.
 > Do not use this service for real customers or payment data.
@@ -31,13 +31,17 @@ OpenAPI document is available at `/openapi/v1.json` in Development.
 Integration tests use a disposable SQL Server container and require Docker.
 The payer, Checkout, portal, subscription-query, invoice-query, payment-intent-query, refund-query, dispute-query, and webhook endpoints are disabled by default; their configuration
 and limitations are described in the [development guide](docs/billing/contributing.md).
-The guide also covers local sandbox secrets and an opt-in, non-mutating Checkout
-price validation endpoint. No real Stripe account is needed to run the test suite.
+The [Stripe sandbox setup guide](docs/billing/stripe-sandbox.md) covers creating
+test prices and forwarding webhooks to localhost. The development guide also
+covers local sandbox secrets and an opt-in, non-mutating Checkout price
+validation endpoint. No real Stripe account is needed to run the test suite.
 
 ## Documentation
 
 - [Overview](docs/index.md)
 - [Architecture and release requirements](docs/billing/architecture.md)
+- [Implementation roadmap](docs/billing/implementation-roadmap.md)
+- [Stripe sandbox setup](docs/billing/stripe-sandbox.md)
 - [Local development and contributions](docs/billing/contributing.md)
 
 The documentation site uses Zensical, like Identity. See the contribution

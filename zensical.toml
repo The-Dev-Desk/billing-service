@@ -10,6 +10,8 @@ nav = [
   { "Home" = "https://docs.thedevdesk.com/" },
   { "Overview" = "index.md" },
   { "Architecture" = "billing/architecture.md" },
+	{ "Implementation roadmap" = "billing/implementation-roadmap.md" },
+  { "Stripe sandbox setup" = "billing/stripe-sandbox.md" },
   { "Contributing" = "billing/contributing.md" },
 ]
 
