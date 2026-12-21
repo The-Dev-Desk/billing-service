@@ -382,6 +382,12 @@ namespace Billing.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("MembershipId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.HasKey("SessionReference", "OrganizationId", "ModuleCode", "UserId");
 
                     b.HasIndex("BillingAccountId", "OrganizationId");

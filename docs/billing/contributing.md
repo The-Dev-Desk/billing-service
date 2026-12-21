@@ -486,12 +486,24 @@ unauthorized proposal or member returns 404; the original proposal's seat limit
 returns 409 when full. Removing an assignment does not require the user to
 remain active. Responses are not cached.
 
+An authorized owner can explicitly reconcile up to 20 assignments at a time
+with `POST /v1/billing-accounts/{accountId}/checkout/completions/{sessionReference}/assignments/reconcile?organizationId=<guid>&moduleCode=<code>`.
+The response contains `removed` and a nullable `nextCursor`; supply that cursor
+as `after=<guid>` to continue. Billing asks Identity for the existing membership
+IDs and removes an assignment only when its original membership is absent or
+has been replaced. Identity denial, malformed results, or an outage never count
+as an empty membership set. Billing rechecks authority before deletion, and SQL
+row versions prevent deleting an assignment that changed or was recreated after
+the scan. Repeat from the beginning to pick up concurrent additions. This is an
+explicit, point-in-time cleanup, not automatic synchronization: it retains
+inactive memberships and does not check disabled user status.
+
 These records are **only assignments against the original Checkout proposal**.
 They can be recorded when Checkout is unpaid. They do not prove current Stripe
 quantities, subscription status, payment, continuing Identity membership, or
 access, and must not be used to grant access. Identity checks and Billing writes
 are not atomic; pagination is not a snapshot. Later subscription changes and
-revocation are not synchronized. Authoritative capacity, access decisions, and
+automatic revocation are not synchronized. Authoritative capacity, access decisions, and
 revocation remain unimplemented; do not enable this feature in production.
 
 The membership-binding migration refuses to run if proposal assignments already

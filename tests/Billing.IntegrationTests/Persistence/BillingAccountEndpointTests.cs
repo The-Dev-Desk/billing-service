@@ -2224,6 +2224,35 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
         Assert.Equal("no-store", list.Headers.CacheControl?.ToString());
         Assert.Equal(user, Assert.Single((await list.Content.ReadFromJsonAsync<SeatAssignmentPage>())!.UserIds));
+        var reconcilePath = $"{path}/reconcile{query}";
+        members.ExistingMemberships[user] = members.MembershipId!.Value;
+        using var retained = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
+        Assert.Equal("no-store", retained.Headers.CacheControl?.ToString());
+        Assert.Equal(0, (await retained.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
+        members.MembershipLookupUnavailable = true;
+        using var unavailable = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        members.MembershipLookupUnavailable = false;
+        members.ExistingMemberships.Clear();
+        members.OnMembershipLookup = () => authorizer.DeniedOrganizations.Add(target);
+        using var revoked = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.NotFound, revoked.StatusCode);
+        members.OnMembershipLookup = null;
+        authorizer.DeniedOrganizations.Clear();
+        using var stillAssigned = await client.GetAsync(path + query);
+        Assert.Equal(user, Assert.Single((await stillAssigned.Content.ReadFromJsonAsync<SeatAssignmentPage>())!.UserIds));
+        members.ExistingMemberships[user] = Guid.NewGuid();
+        using var reconciled = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(HttpStatusCode.OK, reconciled.StatusCode);
+        Assert.Equal(1, (await reconciled.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
+        using var reassigned = await client.PutAsync($"{path}/{user:D}{query}", null);
+        Assert.Equal(HttpStatusCode.NoContent, reassigned.StatusCode);
+        members.ExistingMemberships.Clear();
+        using var removedAbsent = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(1, (await removedAbsent.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
+        using var replayCleanup = await client.PostAsync(reconcilePath, null);
+        Assert.Equal(0, (await replayCleanup.Content.ReadFromJsonAsync<SeatMembershipReconciliation>())!.Removed);
         authorizer.DeniedOrganizations.Add(target);
         using var denied = await client.GetAsync(path + query);
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
@@ -2440,8 +2469,22 @@ public sealed class BillingAccountEndpointTests
     {
         public bool Allowed { get; set; }
         public Guid? MembershipId { get; set; }
+        public Dictionary<Guid, Guid> ExistingMemberships { get; } = [];
+        public bool MembershipLookupUnavailable { get; set; }
+        public Action? OnMembershipLookup { get; set; }
         public Task<Guid?> FindActiveMembershipIdAsync(Guid organizationId, Guid userId, string accessToken, CancellationToken cancellationToken) =>
             Task.FromResult(Allowed ? MembershipId ?? userId : (Guid?)null);
+
+        public Task<IReadOnlyDictionary<Guid, Guid>> FindExistingMembershipIdsAsync(Guid organizationId, IReadOnlyList<Guid> userIds,
+            string accessToken, CancellationToken cancellationToken)
+        {
+            if (MembershipLookupUnavailable)
+                throw new HttpRequestException("Identity unavailable.");
+            OnMembershipLookup?.Invoke();
+            IReadOnlyDictionary<Guid, Guid> result = ExistingMemberships.Where(item => userIds.Contains(item.Key))
+                .ToDictionary(item => item.Key, item => item.Value);
+            return Task.FromResult(result);
+        }
     }
 
     private sealed class TestAuthorizer(params Guid[] allowed) : IOrganizationBillingAuthorizer

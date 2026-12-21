@@ -23,10 +23,11 @@ public sealed class InitialBillingMigrationTests
     {
         await using var context = fixture.CreateContext();
         var migrations = (await context.Database.GetAppliedMigrationsAsync()).ToArray();
-        Assert.Equal(3, migrations.Length);
+        Assert.Equal(4, migrations.Length);
         Assert.EndsWith("_InitialBilling", migrations[0], StringComparison.Ordinal);
         Assert.EndsWith("_AddSeatAssignments", migrations[1], StringComparison.Ordinal);
         Assert.EndsWith("_BindSeatMembership", migrations[2], StringComparison.Ordinal);
+        Assert.EndsWith("_FenceSeatReconciliation", migrations[3], StringComparison.Ordinal);
         await context.Database.OpenConnectionAsync();
         try
         {

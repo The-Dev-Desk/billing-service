@@ -37,4 +37,26 @@ public interface ISeatAssignmentStore
     /// <returns>The assignment page, or null when the recorded proposal is unavailable.</returns>
     Task<SeatAssignmentPage?> ListAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid? after,
         CancellationToken cancellationToken);
+
+    /// <summary>Reads a bounded page of assignment membership bindings.</summary>
+    /// <param name="accountId">The paying account.</param>
+    /// <param name="sessionReference">The recorded Checkout session.</param>
+    /// <param name="organizationId">The linked organization.</param>
+    /// <param name="moduleCode">The application module code.</param>
+    /// <param name="after">The prior user cursor, or null.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The bindings, or null when the recorded proposal is unavailable.</returns>
+    Task<SeatMembershipPage?> ListBindingsAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid? after,
+        CancellationToken cancellationToken);
+
+    /// <summary>Removes only assignments whose user and membership bindings are unchanged.</summary>
+    /// <param name="accountId">The paying account.</param>
+    /// <param name="sessionReference">The recorded Checkout session.</param>
+    /// <param name="organizationId">The linked organization.</param>
+    /// <param name="moduleCode">The application module code.</param>
+    /// <param name="bindings">At most twenty distinct observed bindings to remove.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The number removed, or null if the recorded proposal is unavailable.</returns>
+    Task<int?> RemoveBindingsAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode,
+        IReadOnlyList<SeatMembershipBinding> bindings, CancellationToken cancellationToken);
 }

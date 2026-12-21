@@ -194,6 +194,88 @@ public sealed class IdentityOrganizationBillingAuthorizerTests
         Assert.Null(await authorizer.FindActiveMembershipIdAsync(Guid.NewGuid(), userId, "test.access.token", CancellationToken.None));
     }
 
+    /// <summary>Reads targeted membership IDs, retaining inactive memberships rather than treating them as removed.</summary>
+    [Fact]
+    public async Task FindExistingMemberships_UsesBoundedTenantQuery()
+    {
+        var organizationId = Guid.NewGuid();
+        var firstUser = Guid.NewGuid();
+        var secondUser = Guid.NewGuid();
+        var firstMembership = Guid.NewGuid();
+        var secondMembership = Guid.NewGuid();
+        using var handler = new RecordingHandler(Response(HttpStatusCode.OK,
+            $"{{\"items\":[{{\"id\":\"{firstMembership:D}\",\"userId\":\"{firstUser:D}\",\"role\":\"Member\",\"isActive\":true,\"version\":1}}," +
+            $"{{\"id\":\"{secondMembership:D}\",\"userId\":\"{secondUser:D}\",\"role\":\"Member\",\"isActive\":false,\"version\":2}}],\"nextCursor\":null}}"));
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler);
+
+        var result = await authorizer.FindExistingMembershipIdsAsync(organizationId, [firstUser, secondUser], "test.access.token", CancellationToken.None);
+        Assert.Equal(2, result.Count);
+        Assert.Equal(firstMembership, result[firstUser]);
+        Assert.Equal(secondMembership, result[secondUser]);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("/v1/memberships", request.Path);
+        Assert.Equal($"?userId={firstUser:D}&userId={secondUser:D}", request.Query);
+        Assert.Equal(organizationId.ToString("D"), request.Tenant);
+    }
+
+    /// <summary>Rejects empty, oversized, duplicate, or empty user IDs without sending a request.</summary>
+    [Fact]
+    public async Task FindExistingMemberships_RejectsInvalidBatches()
+    {
+        var user = Guid.NewGuid();
+        using var handler = new RecordingHandler();
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler);
+        var organizationId = Guid.NewGuid();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => authorizer.FindExistingMembershipIdsAsync(organizationId, [], "test.access.token", CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => authorizer.FindExistingMembershipIdsAsync(organizationId,
+            Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()).ToArray(), "test.access.token", CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => authorizer.FindExistingMembershipIdsAsync(organizationId, [user, user], "test.access.token", CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => authorizer.FindExistingMembershipIdsAsync(organizationId, [Guid.Empty], "test.access.token", CancellationToken.None));
+        Assert.Empty(handler.Requests);
+    }
+
+    /// <summary>Never interprets authorization or service failures as an empty membership set.</summary>
+    /// <param name="status">The Identity failure status.</param>
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task FindExistingMemberships_PropagatesFailure(HttpStatusCode status)
+    {
+        using var handler = new RecordingHandler(Response(status, "{}"));
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            authorizer.FindExistingMembershipIdsAsync(Guid.NewGuid(), [Guid.NewGuid()], "test.access.token", CancellationToken.None));
+        Assert.Equal(status, error.StatusCode);
+    }
+
+    /// <summary>Rejects unexpected, duplicate, or incomplete membership pages before cleanup.</summary>
+    /// <param name="variant">The malformed page variant.</param>
+    [Theory]
+    [InlineData("unexpected")]
+    [InlineData("duplicate")]
+    [InlineData("missing-cursor")]
+    public async Task FindExistingMemberships_RejectsInvalidPage(string variant)
+    {
+        var user = Guid.NewGuid();
+        var memberUser = variant == "unexpected" ? Guid.NewGuid() : user;
+        var item = $"{{\"id\":\"{Guid.NewGuid():D}\",\"userId\":\"{memberUser:D}\",\"role\":\"Member\",\"isActive\":true,\"version\":1}}";
+        var body = variant switch
+        {
+            "duplicate" => $"{{\"items\":[{item},{item}],\"nextCursor\":null}}",
+            "missing-cursor" => $"{{\"items\":[{item}]}}",
+            _ => $"{{\"items\":[{item}],\"nextCursor\":null}}"
+        };
+        using var handler = new RecordingHandler(Response(HttpStatusCode.OK, body));
+        using var authorizer = new IdentityOrganizationBillingAuthorizer(new Uri("https://identity.example.test/"), handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            authorizer.FindExistingMembershipIdsAsync(Guid.NewGuid(), [user], "test.access.token", CancellationToken.None));
+    }
+
     /// <summary>Denies missing or inaccessible tenant users.</summary>
     /// <param name="status">The Identity denial status.</param>
     [Theory]

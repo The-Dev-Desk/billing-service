@@ -13,6 +13,7 @@ internal static class SeatAssignmentEndpoints
         if (!app.Configuration.GetValue<bool>("Billing:SeatAssignments:Enabled"))
             return;
         routes.MapGet("/{accountId:guid}/checkout/completions/{sessionReference}/assignments", ListAsync);
+        routes.MapPost("/{accountId:guid}/checkout/completions/{sessionReference}/assignments/reconcile", ReconcileAsync);
         routes.MapPut("/{accountId:guid}/checkout/completions/{sessionReference}/assignments/{userId:guid}", AssignAsync);
         routes.MapDelete("/{accountId:guid}/checkout/completions/{sessionReference}/assignments/{userId:guid}", RemoveAsync);
     }
@@ -67,6 +68,22 @@ internal static class SeatAssignmentEndpoints
         {
             var page = await service.ListAsync(accountId, sessionReference, organizationId, moduleCode, after, token, cancellationToken);
             return page is null ? Results.NotFound() : Results.Ok(page);
+        }, context, loggerFactory, cancellationToken);
+    }
+
+    private static async Task<IResult> ReconcileAsync(HttpContext context, Guid accountId, string sessionReference, Guid organizationId,
+        string moduleCode, Guid? after, SeatAssignmentService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!Valid(accountId, sessionReference, organizationId, moduleCode) || after == Guid.Empty)
+            return Results.BadRequest();
+        var token = BillingAccountEndpoints.BearerToken(context);
+        if (token is null)
+            return Results.Unauthorized();
+        return await BillingAccountEndpoints.ExecuteAsync(async () =>
+        {
+            var result = await service.ReconcileMembershipsAsync(accountId, sessionReference, organizationId, moduleCode, after, token, cancellationToken);
+            return result is null ? Results.NotFound() : Results.Ok(result);
         }, context, loggerFactory, cancellationToken);
     }
 

@@ -81,6 +81,14 @@ public sealed class SeatAssignmentStore : ISeatAssignmentStore
     public async Task<SeatAssignmentPage?> ListAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid? after,
         CancellationToken cancellationToken)
     {
+        var page = await ListBindingsAsync(accountId, sessionReference, organizationId, moduleCode, after, cancellationToken);
+        return page is null ? null : new SeatAssignmentPage(page.Bindings.Select(item => item.UserId).ToArray(), page.NextCursor);
+    }
+
+    /// <inheritdoc />
+    public async Task<SeatMembershipPage?> ListBindingsAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode, Guid? after,
+        CancellationToken cancellationToken)
+    {
         Validate(accountId, sessionReference, organizationId, moduleCode, after);
         await using var context = await contexts.CreateDbContextAsync(cancellationToken);
         var completion = await context.Set<CheckoutCompletionRecord>().AsNoTracking().SingleOrDefaultAsync(item =>
@@ -91,9 +99,35 @@ public sealed class SeatAssignmentStore : ISeatAssignmentStore
             item.SessionReference == sessionReference && item.OrganizationId == organizationId && item.ModuleCode == moduleCode);
         if (after is { } cursor)
             query = query.Where(item => item.UserId.CompareTo(cursor) > 0);
-        var rows = await query.OrderBy(item => item.UserId).Select(item => item.UserId).Take(21).ToArrayAsync(cancellationToken);
+        var rows = await query.OrderBy(item => item.UserId).Select(item => new SeatMembershipBinding(item.UserId, item.MembershipId, item.Version))
+            .Take(21).ToArrayAsync(cancellationToken);
         var page = rows.Take(20).ToArray();
-        return new SeatAssignmentPage(page, rows.Length > 20 ? page[^1] : null);
+        return new SeatMembershipPage(page, rows.Length > 20 ? page[^1].UserId : null);
+    }
+
+    /// <inheritdoc />
+    public async Task<int?> RemoveBindingsAsync(Guid accountId, string sessionReference, Guid organizationId, string moduleCode,
+        IReadOnlyList<SeatMembershipBinding> bindings, CancellationToken cancellationToken)
+    {
+        Validate(accountId, sessionReference, organizationId, moduleCode, null);
+        ArgumentNullException.ThrowIfNull(bindings);
+        if (bindings.Count > 20 || bindings.Any(item => item is null || item.UserId == Guid.Empty || item.MembershipId == Guid.Empty ||
+                item.Version is null || item.Version.Length != 8) ||
+            bindings.Select(item => item.UserId).Distinct().Count() != bindings.Count)
+            throw new ArgumentException("At most twenty distinct valid bindings are required.", nameof(bindings));
+        await using var context = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        var completion = await LockCompletionAsync(context, accountId, sessionReference, cancellationToken);
+        if (await FindCapacityAsync(context, completion, accountId, organizationId, moduleCode, cancellationToken) is null)
+            return null;
+        var removed = 0;
+        foreach (var binding in bindings)
+            removed += await context.Set<SeatAssignmentRecord>().Where(item => item.BillingAccountId == accountId &&
+                item.SessionReference == sessionReference && item.OrganizationId == organizationId && item.ModuleCode == moduleCode &&
+                item.UserId == binding.UserId && item.MembershipId == binding.MembershipId && item.Version == binding.Version)
+                .ExecuteDeleteAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return removed;
     }
 
     private static Task<CheckoutCompletionRecord?> LockCompletionAsync(BillingDbContext context, Guid accountId, string sessionReference,

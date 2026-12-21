@@ -42,7 +42,10 @@ capacity limit and point-in-time Identity membership checks do not establish
 current paid capacity, continuing membership, or entitlement. No access decision
 may rely on these records. Assignments record the observed membership ID so a
 future access workflow can distinguish a new membership from a removed one; the
-stored ID is not itself a revocation mechanism.
+stored ID is not itself a revocation mechanism. An owner may explicitly remove
+orphaned proposal assignments in bounded pages; Identity and SQL are not a
+single transaction, and inactive or disabled users are not automatically
+synchronized.
 An opt-in test-mode invoice preview can estimate a proposed multi-item change
 when current price totals still match the recorded Checkout and Stripe explicitly
 reports no pending update; it does not apply

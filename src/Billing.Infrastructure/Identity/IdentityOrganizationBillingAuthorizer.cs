@@ -97,25 +97,54 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
         if (user.Status != "active")
             return null;
 
-        using var membershipRequest = Request($"v1/memberships?userId={userId:D}", accessToken);
-        membershipRequest.Headers.Add("X-Tenant-Id", organizationId.ToString("D"));
-        using var membershipResponse = await client.SendAsync(membershipRequest, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (!RequireSuccessOrDeny(membershipResponse))
+        var memberships = await ReadMembershipsAsync(organizationId, [userId], accessToken, true, timeout.Token);
+        if (memberships is null || memberships.Length == 0)
             return null;
-        var page = await ReadAsync<TenantMembershipPage>(membershipResponse, timeout.Token);
-        if (page.Items is null || page.Items.Length > 1 || page.NextCursor.ValueKind != JsonValueKind.Null)
-            throw new InvalidDataException("Identity returned an invalid membership page.");
-        if (page.Items.Length == 0)
-            return null;
-        var membership = page.Items[0];
-        if (membership is null || membership.Id == Guid.Empty || membership.UserId != userId ||
-            membership.IsActive is null || membership.Version is null or < 0 || string.IsNullOrWhiteSpace(membership.Role))
-            throw new InvalidDataException("Identity returned an invalid membership response.");
-        if (!membership.IsActive.Value)
+        var membership = memberships[0];
+        if (membership.IsActive != true)
             return null;
         if (membership.Version != user.Version)
             throw new InvalidDataException("Identity membership changed during verification.");
         return membership.Id;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, Guid>> FindExistingMembershipIdsAsync(Guid organizationId, IReadOnlyList<Guid> userIds,
+        string accessToken, CancellationToken cancellationToken)
+    {
+        if (organizationId == Guid.Empty)
+            throw new ArgumentException("An organization identifier is required.", nameof(organizationId));
+        ArgumentNullException.ThrowIfNull(userIds);
+        if (userIds.Count is 0 or > 20 || userIds.Any(id => id == Guid.Empty) || userIds.Distinct().Count() != userIds.Count)
+            throw new ArgumentException("One to twenty distinct user identifiers are required.", nameof(userIds));
+        ValidateToken(accessToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(requestTimeout);
+        var memberships = await ReadMembershipsAsync(organizationId, userIds, accessToken, false, timeout.Token)
+            ?? throw new InvalidOperationException("Identity returned an unavailable membership page.");
+        return memberships.ToDictionary(item => item.UserId, item => item.Id);
+    }
+
+    private async Task<TenantMembership[]?> ReadMembershipsAsync(Guid organizationId, IReadOnlyList<Guid> userIds, string accessToken,
+        bool allowDenial, CancellationToken cancellationToken)
+    {
+        var query = string.Join("&", userIds.Select(id => $"userId={id:D}"));
+        using var request = Request($"v1/memberships?{query}", accessToken);
+        request.Headers.Add("X-Tenant-Id", organizationId.ToString("D"));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            if (allowDenial && !RequireSuccessOrDeny(response))
+                return null;
+            throw new HttpRequestException("Identity could not read organization memberships.", null, response.StatusCode);
+        }
+        var page = await ReadAsync<TenantMembershipPage>(response, cancellationToken);
+        if (page.Items is null || page.Items.Length > userIds.Count || page.NextCursor.ValueKind != JsonValueKind.Null ||
+            page.Items.Any(item => item is null || item.Id == Guid.Empty || !userIds.Contains(item.UserId) || item.IsActive is null ||
+                item.Version is null or < 0 || string.IsNullOrWhiteSpace(item.Role)) ||
+            page.Items.Select(item => item!.UserId).Distinct().Count() != page.Items.Length)
+            throw new InvalidDataException("Identity returned an invalid membership page.");
+        return page.Items.Select(item => item!).ToArray();
     }
 
     /// <inheritdoc />

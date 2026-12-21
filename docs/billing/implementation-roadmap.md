@@ -60,6 +60,12 @@ backward compatibility: the service has not been deployed.
   an entitlement or paid capacity: payment, later Stripe changes, membership
   revocation, and cross-service authorization races remain unresolved. Do not
   use it for access decisions. Phase 3 remains incomplete.
+- An owner can explicitly reconcile a bounded page of proposal assignments
+  against Identity membership IDs. Identity errors do not cause deletion;
+  authority is checked again before mutation, and SQL row versions fence
+  changed or recreated assignments. This is not automatic synchronization,
+  does not remove disabled users or inactive memberships, and does not establish
+  access. Run another scan for concurrent additions.
 - An unregistered test-mode provider reader retrieves an owned subscription and
   its expanded latest invoice. A synthetic sandbox subscription returned a paid
   invoice through that reader; this point-in-time observation does not prove

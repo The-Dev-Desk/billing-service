@@ -150,6 +150,7 @@ public sealed class BillingDbContext : DbContext
         assignments.HasKey(item => new { item.SessionReference, item.OrganizationId, item.ModuleCode, item.UserId });
         assignments.Property(item => item.SessionReference).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
         assignments.Property(item => item.ModuleCode).HasMaxLength(100).UseCollation("Latin1_General_100_BIN2");
+        assignments.Property(item => item.Version).IsRowVersion();
         assignments.HasOne<CheckoutCompletionRecord>().WithMany().HasForeignKey(item => new { item.BillingAccountId, item.SessionReference })
             .HasPrincipalKey(item => new { item.BillingAccountId, item.SessionReference }).OnDelete(DeleteBehavior.Restrict);
         assignments.HasOne<BillingOrganizationRecord>().WithMany().HasForeignKey(item => new { item.BillingAccountId, item.OrganizationId })

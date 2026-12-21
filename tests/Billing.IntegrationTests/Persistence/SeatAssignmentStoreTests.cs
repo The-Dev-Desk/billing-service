@@ -61,6 +61,35 @@ public sealed class SeatAssignmentStoreTests
             store.AssignAsync(account, session, organization, "reports", user, Guid.Empty, CancellationToken.None));
     }
 
+    /// <summary>Fences cleanup against concurrent rebinding and deletion followed by recreation.</summary>
+    [Fact]
+    public async Task RemoveBindings_DoesNotRemoveChangedOrRecreatedAssignments()
+    {
+        var (account, organization, session) = await SeedAsync(2);
+        var store = new SeatAssignmentStore(fixture.CreateContextFactory(), TimeProvider.System);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var firstMembership = Guid.NewGuid();
+        var secondMembership = Guid.NewGuid();
+        await store.AssignAsync(account, session, organization, "reports", first, firstMembership, CancellationToken.None);
+        await store.AssignAsync(account, session, organization, "reports", second, secondMembership, CancellationToken.None);
+        var snapshot = await store.ListBindingsAsync(account, session, organization, "reports", null, CancellationToken.None);
+        Assert.NotNull(snapshot);
+        Assert.Equal(2, snapshot.Bindings.Count);
+        await store.AssignAsync(account, session, organization, "reports", first, Guid.NewGuid(), CancellationToken.None);
+        await store.RemoveAsync(account, session, organization, "reports", second, CancellationToken.None);
+        await store.AssignAsync(account, session, organization, "reports", second, secondMembership, CancellationToken.None);
+
+        Assert.Equal(0, await store.RemoveBindingsAsync(account, session, organization, "reports", snapshot.Bindings, CancellationToken.None));
+        var current = await store.ListBindingsAsync(account, session, organization, "reports", null, CancellationToken.None);
+        Assert.NotNull(current);
+        Assert.Equal(2, current.Bindings.Count);
+        Assert.Equal(2, await store.RemoveBindingsAsync(account, session, organization, "reports", current.Bindings, CancellationToken.None));
+        var empty = await store.ListAsync(account, session, organization, "reports", null, CancellationToken.None);
+        Assert.NotNull(empty);
+        Assert.Empty(empty.UserIds);
+    }
+
     /// <summary>Returns bounded cursor pages and isolates payers, organizations, and case-sensitive modules.</summary>
     [Fact]
     public async Task List_PaginatesAndRejectsUnavailableProposals()
@@ -85,6 +114,16 @@ public sealed class SeatAssignmentStoreTests
         Assert.Null(await store.ListAsync(account, session, organization, "Reports", null, CancellationToken.None));
         Assert.Equal(SeatAssignmentResult.Unavailable, await store.AssignAsync(account, session, organization, "Reports", Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None));
         Assert.False(await store.RemoveAsync(account, session, organization, "Reports", Guid.NewGuid(), CancellationToken.None));
+        var firstBindings = await store.ListBindingsAsync(account, session, organization, "reports", null, CancellationToken.None);
+        Assert.NotNull(firstBindings);
+        Assert.Equal(20, firstBindings.Bindings.Count);
+        Assert.NotNull(firstBindings.NextCursor);
+        Assert.Equal(20, await store.RemoveBindingsAsync(account, session, organization, "reports", firstBindings.Bindings, CancellationToken.None));
+        var remainingBindings = await store.ListBindingsAsync(account, session, organization, "reports", firstBindings.NextCursor, CancellationToken.None);
+        Assert.NotNull(remainingBindings);
+        Assert.Equal(2, remainingBindings.Bindings.Count);
+        Assert.Null(remainingBindings.NextCursor);
+        Assert.Equal(2, await store.RemoveBindingsAsync(account, session, organization, "reports", remainingBindings.Bindings, CancellationToken.None));
     }
 
     /// <summary>Enforces the payer association for both referenced records in the database.</summary>
@@ -154,6 +193,34 @@ public sealed class SeatAssignmentStoreTests
         Assert.True(await reader.ReadAsync());
         Assert.Equal(1, reader.GetInt32(0));
         Assert.True(reader.IsDBNull(1));
+    }
+
+    /// <summary>Adds row versions without discarding existing membership-bound assignments.</summary>
+    [Fact]
+    public async Task ReconciliationMigration_PreservesExistingBindings()
+    {
+        var connection = new SqlConnectionStringBuilder(fixture.ConnectionString)
+        {
+            InitialCatalog = $"BillingSeatVersion_{Guid.NewGuid():N}"
+        }.ConnectionString;
+        var options = new DbContextOptionsBuilder<BillingDbContext>().UseSqlServer(connection).Options;
+        await using var context = new BillingDbContext(options);
+        var migrator = context.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261221081549_BindSeatMembership");
+        var (account, organization, session) = await SeedAsync(context, 1);
+        var user = Guid.NewGuid();
+        var membership = Guid.NewGuid();
+        var assignedAt = DateTimeOffset.UtcNow;
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO [SeatAssignments] ([BillingAccountId], [SessionReference], [OrganizationId], [ModuleCode], [UserId], [MembershipId], [AssignedAt])
+            VALUES ({account}, {session}, {organization}, {"reports"}, {user}, {membership}, {assignedAt})
+            """);
+        await migrator.MigrateAsync();
+
+        var row = await context.Set<SeatAssignmentRecord>().SingleAsync(item => item.SessionReference == session);
+        Assert.Equal(user, row.UserId);
+        Assert.Equal(membership, row.MembershipId);
+        Assert.Equal(8, row.Version.Length);
     }
 
     private async Task<(Guid Account, Guid Organization, string Session)> SeedAsync(int seats)
