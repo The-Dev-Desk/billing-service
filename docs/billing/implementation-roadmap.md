@@ -64,6 +64,10 @@ backward compatibility: the service has not been deployed.
   the exact persisted request. These are point-in-time checks, not a reservation.
   Reconciliation, recovery, a current allocation after a change, and a safe
   mutation endpoint remain incomplete.
+- The invoice preview and planned submission now use Stripe's `always_invoice`
+  proration behavior. An isolated sandbox test confirmed the preview does not
+  itself modify the subscription or latest invoice. The estimate is not a
+  guaranteed immediate charge or a reservation.
 - Next, use an authorized Identity test user with recent MFA and an organization
   to verify a real Billing-created Checkout, payment-method update, cancellation,
   and successful reconciliation. Do not alter another process or delete an

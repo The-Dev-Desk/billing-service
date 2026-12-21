@@ -227,6 +227,9 @@ with API version `2026-12-16.endive`, not through a Billing mutation endpoint:
   `always_invoice` produced a paid test invoice and two subscription items.
   Repeating the same request with the same idempotency key returned the same
   invoice reference.
+- An invoice preview using `always_invoice` succeeded before that update
+  without changing the subscription items or its latest invoice. It is an
+  estimate, not a reservation or guarantee of the eventual charge.
 - After switching to Stripe's `pm_card_chargeCustomerFail` test payment
   method, a quantity increase returned a pending update while the current
   quantity remained unchanged. The pending metadata included the submitted
@@ -245,9 +248,9 @@ that ordinary decline cards cannot be attached to a customer; use its
 [decline-after-attaching test method](https://docs.stripe.com/testing) when
 reproducing a failed charge on an existing subscription.
 
-An opt-in integration test exercises Billing's existing, unexposed Stripe
-change submitter against the sandbox, including the same paid, declined, and
-recovered paths. It is skipped in ordinary builds and CI. Before test discovery,
+An opt-in integration test exercises Billing's invoice preview and existing,
+unexposed Stripe change submitter against the sandbox, including the same paid,
+declined, and recovered paths. It is skipped in ordinary builds and CI. Before test discovery,
 provide these process-level environment variables through a trusted local method:
 
 - `BILLING_STRIPE_SANDBOX_TESTS`: `true` to opt in.

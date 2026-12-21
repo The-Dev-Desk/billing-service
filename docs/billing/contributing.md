@@ -513,7 +513,8 @@ resolves prices from its configured catalog, requires the current subscription
 items to match the original Checkout price totals and Stripe to explicitly report
 no pending update, validates the requested
 prices, and previews at most 20 item changes with Stripe's
-`create_prorations` behavior. Incomplete pages, duplicate current prices,
+`always_invoice` behavior, matching the planned submission's proration policy.
+Incomplete pages, duplicate current prices,
 quantity drift, a pending or unknown pending-update state, and requests with no
 provider item changes return 409. This is
 not a way to reallocate seats between organizations without changing provider
@@ -619,8 +620,9 @@ These checks do not reserve Identity authority or Stripe state. They still use
 the original Checkout as their basis and cannot support a subsequent change
 after provider quantities diverge. The layer has no public route, reconciliation,
 recovery, entitlement decision, or safe fence release.
-The existing preview uses a different proration
-policy and is not an exact quote for this submission. No endpoint invokes it.
+The preview remains an estimate, not an exact quote for this submission: the
+preview does not reserve the proration time, provider state, prices, or payment.
+No endpoint invokes the submission layer.
 Stripe notes that a pending update can be applied without successful payment when
 a paused subscription resumes to active or past due. Therefore even a verified
 pending-update-applied event is not, by itself, proof of payment. See

@@ -27,7 +27,7 @@ public sealed class StripeSubscriptionChangePreviewSourceTests
         Assert.Equal("/v1/invoices/create_preview", handler.Path);
         Assert.Contains("customer=cus_test", handler.Body);
         Assert.Contains("subscription=sub_test", handler.Body);
-        Assert.Contains("subscription_details[proration_behavior]=create_prorations", handler.Body);
+        Assert.Contains("subscription_details[proration_behavior]=always_invoice", handler.Body);
         Assert.Contains("subscription_details[items][0][id]=si_old", handler.Body);
         Assert.Contains("subscription_details[items][0][quantity]=4", handler.Body);
         Assert.Contains("subscription_details[items][1][deleted]=true", handler.Body);
