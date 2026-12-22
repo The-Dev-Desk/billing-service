@@ -36,8 +36,28 @@ variable "migration_job" {
 }
 
 variable "resource_group_name" {
-  description = "Existing resource group for the Billing app and identity."
+  description = "Resource group for the Billing app and, by default, identities; must exist unless create_resource_group is enabled."
   type        = string
+}
+
+variable "identity_resource_group_name" {
+  description = "Optional existing resource group for Billing managed identities. Null uses the Billing app resource group."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.identity_resource_group_name == null ? true : (
+      can(regex("^[A-Za-z0-9_.()-]{1,90}$", var.identity_resource_group_name)) &&
+      !endswith(var.identity_resource_group_name, ".")
+    )
+    error_message = "Use a valid existing resource group name for the Billing identities, or leave it unset."
+  }
+}
+
+variable "create_resource_group" {
+  description = "Explicitly create a new Billing resource group. Leave false when using an existing group."
+  type        = bool
+  default     = false
 }
 
 variable "location" {

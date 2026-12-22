@@ -1,11 +1,24 @@
 locals {
-  registry_secret_scope = "${var.development_registry.key_vault_id}/secrets/${var.development_registry.password_secret_name}"
-  registry_secret_url   = "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net/secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
+  billing_resource_group_name          = var.create_resource_group ? azurerm_resource_group.billing[0].name : var.resource_group_name
+  billing_identity_resource_group_name = var.identity_resource_group_name == null ? local.billing_resource_group_name : var.identity_resource_group_name
+  registry_secret_scope                = "${var.development_registry.key_vault_id}/secrets/${var.development_registry.password_secret_name}"
+  registry_secret_url                  = "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net/secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
+}
+
+resource "azurerm_resource_group" "billing" {
+  count = var.create_resource_group ? 1 : 0
+
+  name     = var.resource_group_name
+  location = var.location
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "azurerm_user_assigned_identity" "api" {
   name                = var.identity_name
-  resource_group_name = var.resource_group_name
+  resource_group_name = local.billing_identity_resource_group_name
   location            = var.location
 }
 
@@ -17,7 +30,7 @@ resource "azurerm_role_assignment" "registry_secret" {
 
 resource "azurerm_container_app" "api" {
   name                         = var.api_name
-  resource_group_name          = var.resource_group_name
+  resource_group_name          = local.billing_resource_group_name
   container_app_environment_id = var.container_app_environment_id
   revision_mode                = "Single"
   workload_profile_name        = var.api_workload_profile_name

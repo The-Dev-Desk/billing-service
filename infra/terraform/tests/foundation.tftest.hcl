@@ -32,6 +32,8 @@ run "foundation_is_internal_and_disabled" {
 
   assert {
     condition = (
+      length(azurerm_resource_group.billing) == 0 &&
+      azurerm_user_assigned_identity.api.resource_group_name == var.resource_group_name &&
       azurerm_mssql_database.billing.name == "Billing" &&
       azurerm_mssql_database.billing.server_id == var.sql_server_id &&
       azurerm_mssql_database.billing.sku_name == var.database_sku &&
@@ -82,6 +84,75 @@ run "foundation_is_internal_and_disabled" {
     condition     = length(azurerm_container_app_job.migration) == 0 && length(azurerm_user_assigned_identity.migration) == 0
     error_message = "The migration job and its identity must be disabled by default."
   }
+}
+
+run "billing_resource_group_is_explicit" {
+  command = plan
+  variables {
+    create_resource_group        = true
+    resource_group_name          = "rg-example-billing-dev"
+    container_app_environment_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example-accounts-dev/providers/Microsoft.App/managedEnvironments/accounts"
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+
+  override_resource {
+    target          = azurerm_user_assigned_identity.migration[0]
+    override_during = plan
+    values = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/billing-migration"
+      principal_id = "00000000-0000-0000-0000-000000000002"
+      client_id    = "00000000-0000-0000-0000-000000000003"
+    }
+  }
+
+  assert {
+    condition = (
+      one(azurerm_resource_group.billing).name == var.resource_group_name &&
+      azurerm_user_assigned_identity.api.resource_group_name == one(azurerm_resource_group.billing).name &&
+      azurerm_container_app.api.resource_group_name == one(azurerm_resource_group.billing).name &&
+      azurerm_container_app.api.container_app_environment_id == var.container_app_environment_id &&
+      azurerm_user_assigned_identity.migration[0].resource_group_name == one(azurerm_resource_group.billing).name &&
+      azurerm_container_app_job.migration[0].resource_group_name == one(azurerm_resource_group.billing).name &&
+      azurerm_container_app_job.migration[0].container_app_environment_id == var.container_app_environment_id &&
+      azurerm_mssql_database.billing.server_id == var.sql_server_id
+    )
+    error_message = "The opt-in Billing resource group must host the app and identity without moving the shared SQL server."
+  }
+}
+
+run "billing_workloads_can_preserve_existing_identities" {
+  command = plan
+  variables {
+    resource_group_name          = "rg-example-accounts-dev"
+    identity_resource_group_name = "rg-example-foundation-dev"
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_user_assigned_identity.api.resource_group_name == var.identity_resource_group_name &&
+      azurerm_user_assigned_identity.migration[0].resource_group_name == var.identity_resource_group_name &&
+      azurerm_container_app.api.resource_group_name == var.resource_group_name &&
+      azurerm_container_app_job.migration[0].resource_group_name == var.resource_group_name
+    )
+    error_message = "Moving Billing workloads must not require moving their managed identities."
+  }
+}
+
+run "reject_invalid_identity_resource_group" {
+  command = plan
+  variables {
+    identity_resource_group_name = "invalid/group"
+  }
+  expect_failures = [var.identity_resource_group_name]
 }
 
 run "api_consumption_size_is_configurable" {
@@ -170,6 +241,8 @@ run "migration_job_is_manual_and_separate" {
   assert {
     condition = (
       azurerm_user_assigned_identity.migration[0].name != azurerm_user_assigned_identity.api.name &&
+      azurerm_user_assigned_identity.migration[0].resource_group_name == local.billing_resource_group_name &&
+      azurerm_container_app_job.migration[0].resource_group_name == local.billing_resource_group_name &&
       azurerm_user_assigned_identity.migration[0].id != azurerm_user_assigned_identity.api.id &&
       azurerm_user_assigned_identity.migration[0].principal_id != azurerm_user_assigned_identity.api.principal_id &&
       azurerm_role_assignment.migration_registry_secret[0].scope == "${var.development_registry.key_vault_id}/secrets/ghcr-password" &&
