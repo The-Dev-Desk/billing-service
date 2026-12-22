@@ -56,6 +56,8 @@ run "foundation_is_internal_and_disabled" {
       azurerm_container_app.api.ingress[0].target_port == 8080 &&
       azurerm_container_app.api.template[0].min_replicas == 0 &&
       azurerm_container_app.api.template[0].max_replicas == 1 &&
+      azurerm_container_app.api.template[0].container[0].cpu == 0.25 &&
+      azurerm_container_app.api.template[0].container[0].memory == "0.5Gi" &&
       azurerm_container_app.api.template[0].container[0].image == var.app_image &&
       azurerm_container_app.api.template[0].container[0].liveness_probe[0].path == "/health"
     )
@@ -79,6 +81,50 @@ run "foundation_is_internal_and_disabled" {
     condition     = length(azurerm_container_app_job.migration) == 0 && length(azurerm_user_assigned_identity.migration) == 0
     error_message = "The migration job and its identity must be disabled by default."
   }
+}
+
+run "api_consumption_size_is_configurable" {
+  command = plan
+  variables {
+    api_cpu = 1.25
+  }
+  assert {
+    condition = (
+      azurerm_container_app.api.template[0].container[0].cpu == 1.25 &&
+      azurerm_container_app.api.template[0].container[0].memory == "2.5Gi"
+    )
+    error_message = "The API must use the configured Consumption-plan CPU and matching memory."
+  }
+}
+
+run "reject_invalid_api_consumption_size" {
+  command = plan
+  variables {
+    api_cpu = 0.3
+  }
+  expect_failures = [var.api_cpu]
+}
+
+run "api_consumption_size_allows_workload_profile_maximum" {
+  command = plan
+  variables {
+    api_cpu = 4
+  }
+  assert {
+    condition = (
+      azurerm_container_app.api.template[0].container[0].cpu == 4 &&
+      azurerm_container_app.api.template[0].container[0].memory == "8Gi"
+    )
+    error_message = "The workload-profile Consumption maximum must use the matching memory size."
+  }
+}
+
+run "reject_api_consumption_size_above_maximum" {
+  command = plan
+  variables {
+    api_cpu = 4.25
+  }
+  expect_failures = [var.api_cpu]
 }
 
 run "migration_job_is_manual_and_separate" {
