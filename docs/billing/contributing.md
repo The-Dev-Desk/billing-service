@@ -909,6 +909,7 @@ api_name                     = "<your-billing-container-app-name>"
 identity_name                = "<your-billing-api-managed-identity-name>"
 ghcr_owner                   = "<your-lowercase-github-owner>"
 app_image                    = "ghcr.io/<your-lowercase-github-owner>/billing-api@sha256:<verified-64-character-digest>"
+api_cpu                      = <reviewed-consumption-vcpu-count>
 
 development_registry = {
   username                = "<github-package-reader>"
@@ -917,6 +918,12 @@ development_registry = {
   password_secret_version = "<32-character-secret-version>"
 }
 ```
+
+The optional `api_cpu` defaults to 0.25 vCPU and selects the corresponding
+Consumption-plan memory at 2 GiB per vCPU. Select a supported size after
+reviewing cost and the existing environment's limits; Consumption-only
+environments permit at most 2 vCPUs. Keep deployment-specific values outside
+source control.
 
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or

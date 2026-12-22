@@ -88,6 +88,17 @@ variable "api_name" {
   type        = string
 }
 
+variable "api_cpu" {
+  description = "Consumption-plan vCPUs for the Billing API; memory is set to twice this value in GiB."
+  type        = number
+  default     = 0.25
+
+  validation {
+    condition     = var.api_cpu >= 0.25 && var.api_cpu <= 4 && floor(var.api_cpu * 4) == var.api_cpu * 4
+    error_message = "Use a Consumption-plan CPU value from 0.25 to 4 in increments of 0.25; consumption-only environments allow at most 2."
+  }
+}
+
 variable "identity_name" {
   description = "Name of the Billing API user-assigned managed identity."
   type        = string
