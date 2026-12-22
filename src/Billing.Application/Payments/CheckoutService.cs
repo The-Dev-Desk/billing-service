@@ -55,7 +55,7 @@ public sealed class CheckoutService
     /// <exception cref="PaymentOperationException">The operation is busy, conflicts, or requires reconciliation.</exception>
     public async Task<HostedSession> StartAsync(Guid accountId, Guid operationId, IEnumerable<ModulePurchase> purchases,
         string accessToken, CancellationToken cancellationToken) =>
-        await StartCoreAsync(accountId, operationId, purchases, accessToken, null, cancellationToken);
+        await StartCoreAsync(accountId, operationId, purchases, accessToken, null, false, cancellationToken);
 
     /// <summary>Replaces a recorded expired Checkout session, or replays the same replacement attempt.</summary>
     /// <remarks>A replacement does not establish payment or entitlements.</remarks>
@@ -71,11 +71,15 @@ public sealed class CheckoutService
     {
         if (previousReference is null || !ProviderCursor.IsValid(previousReference, "cs_test_"))
             throw new ArgumentException("A valid previous Checkout session is required.", nameof(previousReference));
-        return await StartCoreAsync(accountId, operationId, purchases, accessToken, previousReference, cancellationToken);
+        return await StartCoreAsync(accountId, operationId, purchases, accessToken, previousReference, false, cancellationToken);
     }
 
+    internal Task<HostedSession> ResumeAsync(Guid accountId, Guid operationId, IEnumerable<ModulePurchase> purchases,
+        string accessToken, string? previousReference, CancellationToken cancellationToken) =>
+        StartCoreAsync(accountId, operationId, purchases, accessToken, previousReference, true, cancellationToken);
+
     private async Task<HostedSession> StartCoreAsync(Guid accountId, Guid operationId, IEnumerable<ModulePurchase> purchases,
-        string accessToken, string? previousReference, CancellationToken cancellationToken)
+        string accessToken, string? previousReference, bool existingOnly, CancellationToken cancellationToken)
     {
         if (operationId == Guid.Empty)
             throw new ArgumentException("A checkout operation identifier is required.", nameof(operationId));
@@ -109,7 +113,7 @@ public sealed class CheckoutService
         });
 
         string customer;
-        if (previousReference is null)
+        if (previousReference is null && !existingOnly)
         {
             var customerClaim = await journal.ClaimAsync(accountId, ExternalOperationKind.Customer, accountId, "customer-v1", cancellationToken);
             customer = customerClaim.Status switch
@@ -122,10 +126,13 @@ public sealed class CheckoutService
         else
         {
             customer = await journal.FindCompletedCustomerAsync(accountId, cancellationToken) ?? throw new CustomerNotReadyException();
-            await replacementValidator.EnsureReplaceableAsync(previousReference, customer, cancellationToken);
+            if (previousReference is not null)
+                await replacementValidator.EnsureReplaceableAsync(previousReference, customer, cancellationToken);
         }
 
-        var checkoutClaim = previousReference is null
+        var checkoutClaim = existingOnly
+            ? await journal.ClaimExistingCheckoutAsync(accountId, operationId, canonical, cancellationToken)
+            : previousReference is null
             ? await journal.ClaimAsync(accountId, ExternalOperationKind.Checkout, operationId, canonical, cancellationToken)
             : await replacements.ClaimReplacementAsync(accountId, previousReference, operationId, canonical, cancellationToken);
         if (checkoutClaim.Status == ExternalOperationClaimStatus.Completed)

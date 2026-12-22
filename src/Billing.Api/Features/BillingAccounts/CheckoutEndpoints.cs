@@ -46,6 +46,7 @@ internal static class CheckoutEndpoints
         builder.Services.AddScoped<CheckoutModuleCatalogService>();
         builder.Services.AddScoped<CheckoutStatusService>();
         builder.Services.AddScoped<CheckoutProposalService>();
+        builder.Services.AddScoped<CheckoutRecoveryService>();
         builder.Services.AddScoped<CheckoutCompletionService>();
         builder.Services.AddScoped<SeatAssignmentService>();
         builder.Services.AddScoped<CheckoutQuantityComparisonService>();
@@ -87,6 +88,8 @@ internal static class CheckoutEndpoints
         routes.MapPost("/{accountId:guid}/checkout/replacements/{previousReference}", ReplaceAsync).WithMetadata(new RequestSizeLimitAttribute(16384));
         routes.MapGet("/{accountId:guid}/checkout", StatusAsync);
         routes.MapGet("/{accountId:guid}/checkout/proposal", ProposalAsync);
+        routes.MapPost("/{accountId:guid}/checkout/operations/{operationId:guid}/resume", ResumeAsync)
+            .WithMetadata(new RequestSizeLimitAttribute(16384));
         routes.MapGet("/{accountId:guid}/checkout/completions/{sessionReference}", CompletionAsync);
         routes.MapGet("/{accountId:guid}/checkout/completions/{sessionReference}/quantity-comparison", CompareQuantitiesAsync);
         if (app.Configuration.GetValue<bool>("Billing:ChangePreviews:Enabled"))
@@ -279,6 +282,22 @@ internal static class CheckoutEndpoints
         {
             var proposal = await service.GetAsync(accountId, token, cancellationToken);
             return proposal is null ? Results.NotFound() : Results.Ok(proposal);
+        }, context, loggerFactory, cancellationToken);
+    }
+
+    private static async Task<IResult> ResumeAsync(HttpContext context, Guid accountId, Guid operationId, CheckoutRecoveryService service,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (accountId == Guid.Empty || operationId == Guid.Empty)
+            return Results.BadRequest();
+        var token = BillingAccountEndpoints.BearerToken(context);
+        if (token is null)
+            return Results.Unauthorized();
+        return await BillingAccountEndpoints.ExecuteAsync(async () =>
+        {
+            var session = await service.ResumeAsync(accountId, operationId, token, cancellationToken);
+            return session is null ? Results.NotFound() : Results.Ok(session);
         }, context, loggerFactory, cancellationToken);
     }
 

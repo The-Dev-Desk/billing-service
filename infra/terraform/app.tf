@@ -57,8 +57,8 @@ resource "azurerm_container_app" "api" {
     container {
       name   = "api"
       image  = var.app_image
-      cpu    = 0.25
-      memory = "0.5Gi"
+      cpu    = var.api_cpu
+      memory = "${var.api_cpu * 2}Gi"
 
       dynamic "env" {
         for_each = {

@@ -54,12 +54,14 @@ public sealed class CheckoutProposalReader : ICheckoutProposalReader
             var version = Required(root, "version");
             if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var value) || value is not (2 or 3))
                 throw new InvalidDataException("The Checkout request version does not contain a supported allocation.");
+            string? previousReference = null;
             if (value == 3)
             {
                 var previous = Required(root, "previousSession");
-                if (previous.ValueKind != JsonValueKind.String || previous.GetString() is not { } previousReference ||
-                    !ProviderCursor.IsValid(previousReference, "cs_test_"))
+                if (previous.ValueKind != JsonValueKind.String || previous.GetString() is not { } reference ||
+                    !ProviderCursor.IsValid(reference, "cs_test_"))
                     throw new InvalidDataException("The Checkout replacement reference is invalid.");
+                previousReference = reference;
             }
             var items = Required(root, "items");
             if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() is 0 or > CheckoutDraft.MaximumItems)
@@ -85,7 +87,7 @@ public sealed class CheckoutProposalReader : ICheckoutProposalReader
                 throw new InvalidDataException("The Checkout operation identifier is invalid.");
             var totals = lines.GroupBy(item => item.PriceReference, StringComparer.Ordinal)
                 .Select(group => new CheckoutLine(group.Key, group.Sum(item => item.Quantity))).ToArray();
-            return (new CheckoutProposal(operationId, sessionRecorded, draft.Items), totals);
+            return (new CheckoutProposal(operationId, sessionRecorded, draft.Items) { PreviousSessionReference = previousReference }, totals);
         }
         catch (JsonException exception)
         {

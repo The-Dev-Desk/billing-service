@@ -34,6 +34,8 @@ public sealed class CheckoutProposalReaderTests
         Assert.NotNull(pending);
         Assert.Equal(operation, pending.OperationId);
         Assert.False(pending.SessionRecorded);
+        Assert.Equal(version == 3 ? "cs_test_previous" : null, pending.PreviousSessionReference);
+        Assert.DoesNotContain("previousSession", JsonSerializer.Serialize(pending), StringComparison.OrdinalIgnoreCase);
         var item = Assert.Single(pending.Items);
         Assert.Equal(organization, item.OrganizationId);
         Assert.Equal("reports", item.ModuleCode);

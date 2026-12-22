@@ -244,6 +244,26 @@ session. This is the request as journaled, not a current subscription
 allocation, payment confirmation, billable-user count, or entitlement. Malformed
 journal entries are rejected rather than inferred.
 
+After reviewing that proposal, an authorized payer owner can explicitly call
+`POST /v1/billing-accounts/{accountId}/checkout/operations/{operationId}/resume`
+without a request body or a new idempotency key. The operation ID must match
+the current proposal. The API rechecks payer and organization authority and
+reuses the journaled purchases and operation ID, including the original
+replacement reference when applicable. It requires an existing recorded
+customer and atomically claims only the current Checkout operation; if the
+operation changes or disappears during recovery, it returns a conflict rather
+than creating or replacing it. It reuses the existing Checkout lease,
+provider idempotency, and replacement checks; it does not start a different
+attempt. The response is a sensitive hosted session URL and is not cached.
+
+A missing or inaccessible proposal, or a stale operation ID, returns 404; this
+does not prove that no customer or provider session exists. An active lease
+returns 409 with `Retry-After`, and an uncertain operation outside the 23-hour
+retry window requires reconciliation. Changes to the configured prices or
+redirect URLs can make the original request conflict; do not start a different
+attempt to work around that conflict. A returned session does not prove payment,
+reconciliation, or entitlement.
+
 With Checkout enabled, an authorized payer owner can call
 `GET /v1/billing-accounts/{accountId}/checkout` to read the recorded current
 session's current Stripe status. The API checks that the test-mode subscription
@@ -909,6 +929,7 @@ api_name                     = "<your-billing-container-app-name>"
 identity_name                = "<your-billing-api-managed-identity-name>"
 ghcr_owner                   = "<your-lowercase-github-owner>"
 app_image                    = "ghcr.io/<your-lowercase-github-owner>/billing-api@sha256:<verified-64-character-digest>"
+api_cpu                      = <reviewed-consumption-vcpu-count>
 
 development_registry = {
   username                = "<github-package-reader>"
@@ -917,6 +938,12 @@ development_registry = {
   password_secret_version = "<32-character-secret-version>"
 }
 ```
+
+The optional `api_cpu` defaults to 0.25 vCPU and selects the corresponding
+Consumption-plan memory at 2 GiB per vCPU. Select a supported size after
+reviewing cost and the existing environment's limits; Consumption-only
+environments permit at most 2 vCPUs. Keep deployment-specific values outside
+source control.
 
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or

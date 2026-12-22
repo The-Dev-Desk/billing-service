@@ -3,3 +3,14 @@
 GET {{Billing.Api_HostAddress}}/health
 
 ###
+
+@billingAccountId = <billing-account-id>
+@checkoutOperationId = <checkout-operation-id>
+@accessToken = <authorized-access-token>
+@Billing.Api_SecureHostAddress = https://localhost:7228
+
+### Resume the current journaled Checkout after reviewing its proposal.
+POST {{Billing.Api_SecureHostAddress}}/v1/billing-accounts/{{billingAccountId}}/checkout/operations/{{checkoutOperationId}}/resume
+Authorization: Bearer {{accessToken}}
+
+###

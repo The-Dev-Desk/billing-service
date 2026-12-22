@@ -75,6 +75,7 @@ public sealed class CancellationPortalServiceTests
     {
         public Task<string?> FindCompletedCustomerAsync(Guid accountId, CancellationToken cancellationToken) => Task.FromResult(customer);
         public Task<ExternalOperationClaim> ClaimAsync(Guid accountId, ExternalOperationKind kind, Guid operationId, string requestData, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ExternalOperationClaim> ClaimExistingCheckoutAsync(Guid accountId, Guid operationId, string requestData, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> ReleaseCheckoutBeforeProviderCallAsync(Guid accountId, Guid operationId, Guid leaseId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> CompleteAsync(Guid accountId, ExternalOperationKind kind, Guid operationId, Guid leaseId, string resultReference, string? resultUrl, CancellationToken cancellationToken) => throw new NotSupportedException();
     }

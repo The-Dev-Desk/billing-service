@@ -33,6 +33,32 @@ public sealed class ExternalOperationJournalTests
         Assert.Equal(7, claims.Count(claim => claim.Status == ExternalOperationClaimStatus.Busy));
     }
 
+    /// <summary>Recovery only claims the existing operation and never inserts or replaces one.</summary>
+    [Fact]
+    public async Task ClaimExistingCheckout_RejectsMissingAndStaleOperations()
+    {
+        var accountId = await CreateAccountAsync();
+        var operationId = Guid.NewGuid();
+        var journal = new ExternalOperationJournal(fixture.CreateContextFactory(), new TestClock());
+
+        Assert.Equal(ExternalOperationClaimStatus.Conflict,
+            (await journal.ClaimExistingCheckoutAsync(accountId, operationId, "request", CancellationToken.None)).Status);
+        await using (var context = fixture.CreateContext())
+            Assert.False(await context.Set<ExternalOperationRecord>().AnyAsync(item => item.BillingAccountId == accountId));
+
+        var claim = await journal.ClaimAsync(accountId, ExternalOperationKind.Checkout, operationId, "request", CancellationToken.None);
+        Assert.Equal(ExternalOperationClaimStatus.Conflict,
+            (await journal.ClaimExistingCheckoutAsync(accountId, Guid.NewGuid(), "request", CancellationToken.None)).Status);
+        Assert.Equal(ExternalOperationClaimStatus.Conflict,
+            (await journal.ClaimExistingCheckoutAsync(accountId, operationId, "changed", CancellationToken.None)).Status);
+        Assert.Equal(ExternalOperationClaimStatus.Busy,
+            (await journal.ClaimExistingCheckoutAsync(accountId, operationId, "request", CancellationToken.None)).Status);
+        Assert.True(await journal.CompleteAsync(accountId, ExternalOperationKind.Checkout, operationId, claim.LeaseId!.Value,
+            "cs_test_1", "https://checkout.stripe.com/c/pay/test", CancellationToken.None));
+        Assert.Equal(ExternalOperationClaimStatus.Completed,
+            (await journal.ClaimExistingCheckoutAsync(accountId, operationId, "request", CancellationToken.None)).Status);
+    }
+
     /// <summary>Allows a single replacement claimant and preserves the retired attempt.</summary>
     [Fact]
     public async Task ClaimReplacement_ConcurrentAttemptsKeepOneLeaseAndRetainHistory()
