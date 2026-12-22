@@ -54,6 +54,7 @@ run "foundation_is_internal_and_disabled" {
       !azurerm_container_app.api.ingress[0].external_enabled &&
       !azurerm_container_app.api.ingress[0].allow_insecure_connections &&
       azurerm_container_app.api.ingress[0].target_port == 8080 &&
+      azurerm_container_app.api.workload_profile_name == null &&
       azurerm_container_app.api.template[0].min_replicas == 0 &&
       azurerm_container_app.api.template[0].max_replicas == 1 &&
       azurerm_container_app.api.template[0].container[0].cpu == 0.25 &&
@@ -95,6 +96,25 @@ run "api_consumption_size_is_configurable" {
     )
     error_message = "The API must use the configured Consumption-plan CPU and matching memory."
   }
+}
+
+run "api_workload_profile_is_configurable" {
+  command = plan
+  variables {
+    api_workload_profile_name = "Consumption"
+  }
+  assert {
+    condition     = azurerm_container_app.api.workload_profile_name == "Consumption"
+    error_message = "The API must use the explicitly selected workload profile."
+  }
+}
+
+run "reject_blank_api_workload_profile" {
+  command = plan
+  variables {
+    api_workload_profile_name = " "
+  }
+  expect_failures = [var.api_workload_profile_name]
 }
 
 run "reject_invalid_api_consumption_size" {

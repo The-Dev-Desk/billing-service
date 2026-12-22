@@ -99,6 +99,17 @@ variable "api_cpu" {
   }
 }
 
+variable "api_workload_profile_name" {
+  description = "Optional name of the existing Consumption workload profile for the Billing API."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.api_workload_profile_name == null ? true : length(trimspace(var.api_workload_profile_name)) > 0 && var.api_workload_profile_name == trimspace(var.api_workload_profile_name)
+    error_message = "Use a nonempty workload profile name without surrounding whitespace, or leave it unset."
+  }
+}
+
 variable "identity_name" {
   description = "Name of the Billing API user-assigned managed identity."
   type        = string

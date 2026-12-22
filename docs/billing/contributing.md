@@ -930,6 +930,7 @@ identity_name                = "<your-billing-api-managed-identity-name>"
 ghcr_owner                   = "<your-lowercase-github-owner>"
 app_image                    = "ghcr.io/<your-lowercase-github-owner>/billing-api@sha256:<verified-64-character-digest>"
 api_cpu                      = <reviewed-consumption-vcpu-count>
+api_workload_profile_name    = "<existing-consumption-workload-profile-name>"
 
 development_registry = {
   username                = "<github-package-reader>"
@@ -943,7 +944,10 @@ The optional `api_cpu` defaults to 0.25 vCPU and selects the corresponding
 Consumption-plan memory at 2 GiB per vCPU. Select a supported size after
 reviewing cost and the existing environment's limits; Consumption-only
 environments permit at most 2 vCPUs. Keep deployment-specific values outside
-source control.
+source control. `api_workload_profile_name` is optional and defaults to unset;
+when the environment uses named workload profiles, set it to the existing
+Consumption profile name to avoid drift from Azure's selected profile. Verify
+the profile and its costs before selecting it.
 
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or
