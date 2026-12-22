@@ -1095,6 +1095,178 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
     }
 
+    /// <summary>Resumes only the specified authorized operation using its journaled purchases.</summary>
+    [Fact]
+    public async Task CheckoutRecovery_ResumesCurrentOperationAndReauthorizes()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var target = Guid.NewGuid();
+        var authorizer = new TestAuthorizer(authority, target);
+        var gateway = new TestGateway();
+        var validator = new TestPriceValidator { Fail = true };
+        await using var factory = CreateFactory("Development", key, authorizer, true, gateway, priceValidator: validator);
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        using var link = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/organizations", new { organizationId = target });
+        Assert.Equal(HttpStatusCode.NoContent, link.StatusCode);
+
+        var operation = Guid.NewGuid();
+        var resumeUrl = $"/v1/billing-accounts/{account.Id:D}/checkout/operations/{operation:D}/resume";
+        using var missing = await client.PostAsync(resumeUrl, null);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(0, gateway.CustomerCalls);
+        client.DefaultRequestHeaders.Add("Idempotency-Key", operation.ToString("D"));
+        using var start = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout",
+            new { items = new[] { new { organizationId = target, moduleCode = "reports", seats = 2 } } });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, start.StatusCode);
+        client.DefaultRequestHeaders.Remove("Idempotency-Key");
+        Assert.Equal(0, gateway.CheckoutCalls);
+
+        using var wrong = await client.PostAsync($"/v1/billing-accounts/{account.Id:D}/checkout/operations/{Guid.NewGuid():D}/resume", null);
+        Assert.Equal(HttpStatusCode.NotFound, wrong.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key, includeMfa: false));
+        using var noMfa = await client.PostAsync(resumeUrl, null);
+        Assert.Equal(HttpStatusCode.Forbidden, noMfa.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        authorizer.DeniedOrganizations.Add(target);
+        using var denied = await client.PostAsync(resumeUrl, null);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        authorizer.DeniedOrganizations.Clear();
+
+        var changed = new Dictionary<string, string?> { ["Billing:Checkout:Prices:reports"] = "price_changed" };
+        await using var changedFactory = CreateFactory("Development", key, authorizer, true, gateway, overrides: changed, priceValidator: validator);
+        using var changedClient = Client(changedFactory);
+        changedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var conflict = await changedClient.PostAsync(resumeUrl, null);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Equal(0, gateway.CheckoutCalls);
+
+        validator.Fail = false;
+        using var resumed = await client.PostAsync(resumeUrl, null);
+        using var replayed = await client.PostAsync(resumeUrl, null);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, replayed.StatusCode);
+        Assert.Equal("no-store", resumed.Headers.CacheControl?.ToString());
+        Assert.Equal(await resumed.Content.ReadFromJsonAsync<HostedSession>(), await replayed.Content.ReadFromJsonAsync<HostedSession>());
+        Assert.Equal(1, gateway.CheckoutCalls);
+        Assert.Equal(2, Assert.Single(gateway.LastCheckout!.Items).Quantity);
+    }
+
+    /// <summary>Does not create a provider customer when recovering an inconsistent journal.</summary>
+    [Fact]
+    public async Task CheckoutRecovery_RequiresExistingCustomer()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var gateway = new TestGateway();
+        var validator = new TestPriceValidator { Fail = true };
+        await using var factory = CreateFactory("Development", key, new TestAuthorizer(authority), true, gateway, priceValidator: validator);
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        var operation = Guid.NewGuid();
+        client.DefaultRequestHeaders.Add("Idempotency-Key", operation.ToString("D"));
+        using var start = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout",
+            new { items = new[] { new { organizationId = authority, moduleCode = "reports", seats = 1 } } });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, start.StatusCode);
+        Assert.Equal(1, gateway.CustomerCalls);
+        await using (var context = fixture.CreateContext())
+        {
+            var storedAccount = await context.BillingAccounts.SingleAsync(item => item.Id == account.Id);
+            storedAccount.CustomerReference = null;
+            var customer = await context.Set<ExternalOperationRecord>().SingleAsync(item =>
+                item.BillingAccountId == account.Id && item.Kind == (int)ExternalOperationKind.Customer);
+            context.Remove(customer);
+            await context.SaveChangesAsync();
+        }
+
+        using var resumed = await client.PostAsync($"/v1/billing-accounts/{account.Id:D}/checkout/operations/{operation:D}/resume", null);
+        Assert.Equal(HttpStatusCode.Conflict, resumed.StatusCode);
+        Assert.Equal(1, gateway.CustomerCalls);
+        Assert.Equal(0, gateway.CheckoutCalls);
+    }
+
+    /// <summary>Respects an uncertain provider call's lease and retries with the original operation.</summary>
+    [Fact]
+    public async Task CheckoutRecovery_RespectsLeaseAfterUncertainProviderCall()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var gateway = new TestGateway { TimeoutCheckout = true };
+        await using var factory = CreateFactory("Development", key, new TestAuthorizer(authority), true, gateway);
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        var operation = Guid.NewGuid();
+        client.DefaultRequestHeaders.Add("Idempotency-Key", operation.ToString("D"));
+        using var start = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout",
+            new { items = new[] { new { organizationId = authority, moduleCode = "reports", seats = 1 } } });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, start.StatusCode);
+        var url = $"/v1/billing-accounts/{account.Id:D}/checkout/operations/{operation:D}/resume";
+        using var busy = await client.PostAsync(url, null);
+        Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode);
+        Assert.NotNull(busy.Headers.RetryAfter);
+        Assert.Equal(1, gateway.CheckoutCalls);
+
+        await using (var context = fixture.CreateContext())
+        {
+            var entry = await context.Set<ExternalOperationRecord>().SingleAsync(item =>
+                item.BillingAccountId == account.Id && item.Kind == (int)ExternalOperationKind.Checkout);
+            entry.LeaseExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+            await context.SaveChangesAsync();
+        }
+        gateway.TimeoutCheckout = false;
+        using var resumed = await client.PostAsync(url, null);
+        Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+        Assert.Equal(2, gateway.CheckoutCalls);
+        Assert.Equal(operation, gateway.LastCheckout!.OperationId);
+    }
+
+    /// <summary>Does not automatically retry a journaled operation beyond the provider retry window.</summary>
+    [Fact]
+    public async Task CheckoutRecovery_RequiresReconciliationAfterRetryWindow()
+    {
+        using var rsa = RSA.Create(2048);
+        var key = new RsaSecurityKey(rsa) { KeyId = "test-key" };
+        var authority = Guid.NewGuid();
+        var gateway = new TestGateway();
+        var validator = new TestPriceValidator { Fail = true };
+        await using var factory = CreateFactory("Development", key, new TestAuthorizer(authority), true, gateway, priceValidator: validator);
+        using var client = Client(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token(key));
+        using var create = await client.PostAsJsonAsync("/v1/billing-accounts", new { organizationId = authority });
+        var account = await create.Content.ReadFromJsonAsync<BillingAccount>();
+        Assert.NotNull(account);
+        var operation = Guid.NewGuid();
+        client.DefaultRequestHeaders.Add("Idempotency-Key", operation.ToString("D"));
+        using var start = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout",
+            new { items = new[] { new { organizationId = authority, moduleCode = "reports", seats = 1 } } });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, start.StatusCode);
+        await using (var context = fixture.CreateContext())
+        {
+            var entry = await context.Set<ExternalOperationRecord>().SingleAsync(item =>
+                item.BillingAccountId == account.Id && item.Kind == (int)ExternalOperationKind.Checkout);
+            entry.CreatedAt = DateTimeOffset.UtcNow.AddHours(-24);
+            await context.SaveChangesAsync();
+        }
+        validator.Fail = false;
+        using var resumed = await client.PostAsync($"/v1/billing-accounts/{account.Id:D}/checkout/operations/{operation:D}/resume", null);
+        Assert.Equal(HttpStatusCode.Conflict, resumed.StatusCode);
+        Assert.Contains("reconciliation-required", await resumed.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(0, gateway.CheckoutCalls);
+    }
+
     /// <summary>Replaces a recorded expired session only for an authorized payer with recent MFA.</summary>
     [Fact]
     public async Task CheckoutReplacement_RequiresAuthorityAndReplays()
@@ -1120,7 +1292,8 @@ public sealed class BillingAccountEndpointTests
         using var original = await client.PostAsJsonAsync($"/v1/billing-accounts/{account.Id:D}/checkout", new { items });
         Assert.Equal(HttpStatusCode.OK, original.StatusCode);
         client.DefaultRequestHeaders.Remove("Idempotency-Key");
-        client.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        var replacementOperation = Guid.NewGuid();
+        client.DefaultRequestHeaders.Add("Idempotency-Key", replacementOperation.ToString("D"));
         var url = $"/v1/billing-accounts/{account.Id:D}/checkout/replacements/cs_test_1";
         client.DefaultRequestHeaders.Authorization = null;
         using var anonymous = await client.PostAsJsonAsync(url, new { items });
@@ -1138,6 +1311,14 @@ public sealed class BillingAccountEndpointTests
         Assert.Equal("cs_test_2", (await first.Content.ReadFromJsonAsync<HostedSession>())?.Reference);
         Assert.Equal(2, gateway.CheckoutCalls);
         Assert.Equal(gateway.CustomerReference, validator.CustomerReference);
+        client.DefaultRequestHeaders.Remove("Idempotency-Key");
+        using var proposal = await client.GetAsync($"/v1/billing-accounts/{account.Id:D}/checkout/proposal");
+        Assert.DoesNotContain("previousSession", await proposal.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+        using var recovered = await client.PostAsync(
+            $"/v1/billing-accounts/{account.Id:D}/checkout/operations/{replacementOperation:D}/resume", null);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        Assert.Equal("cs_test_2", (await recovered.Content.ReadFromJsonAsync<HostedSession>())?.Reference);
+        Assert.Equal(2, gateway.CheckoutCalls);
         await using var deniedFactory = CreateFactory("Development", key, new TestAuthorizer(), true, gateway)
             .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
@@ -1149,7 +1330,7 @@ public sealed class BillingAccountEndpointTests
         deniedClient.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
         using var denied = await deniedClient.PostAsJsonAsync(url, new { items });
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-        Assert.Equal(2, validator.Calls);
+        Assert.Equal(3, validator.Calls);
         await using var context = fixture.CreateContext();
         Assert.Equal("cs_test_1", (await context.Set<RetiredCheckoutRecord>().SingleAsync(item => item.BillingAccountId == account.Id)).SessionReference);
     }
@@ -2841,7 +3022,7 @@ public sealed class BillingAccountEndpointTests
         public Uri? PortalReturnUrl { get; private set; }
         public bool FailCustomer { get; init; }
         public bool TimeoutCustomer { get; init; }
-        public bool TimeoutCheckout { get; init; }
+        public bool TimeoutCheckout { get; set; }
         public CheckoutRequest? LastCheckout { get; private set; }
 
         public Task<string> CreateCustomerAsync(Guid billingAccountId, Guid operationId, CancellationToken cancellationToken)

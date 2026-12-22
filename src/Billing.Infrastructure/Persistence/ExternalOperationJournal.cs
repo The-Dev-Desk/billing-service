@@ -54,8 +54,15 @@ public sealed class ExternalOperationJournal : IExternalOperationJournal, ICheck
     }
 
     /// <inheritdoc />
-    public async Task<ExternalOperationClaim> ClaimAsync(Guid accountId, ExternalOperationKind kind, Guid operationId, string requestData,
-        CancellationToken cancellationToken)
+    public Task<ExternalOperationClaim> ClaimAsync(Guid accountId, ExternalOperationKind kind, Guid operationId, string requestData,
+        CancellationToken cancellationToken) => ClaimCoreAsync(accountId, kind, operationId, requestData, false, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<ExternalOperationClaim> ClaimExistingCheckoutAsync(Guid accountId, Guid operationId, string requestData,
+        CancellationToken cancellationToken) => ClaimCoreAsync(accountId, ExternalOperationKind.Checkout, operationId, requestData, true, cancellationToken);
+
+    private async Task<ExternalOperationClaim> ClaimCoreAsync(Guid accountId, ExternalOperationKind kind, Guid operationId, string requestData,
+        bool existingOnly, CancellationToken cancellationToken)
     {
         Validate(accountId, kind, operationId);
         if (string.IsNullOrEmpty(requestData) || requestData.Length > 16000)
@@ -82,6 +89,8 @@ public sealed class ExternalOperationJournal : IExternalOperationJournal, ICheck
         }
         if (existing is null)
         {
+            if (existingOnly)
+                return new ExternalOperationClaim(ExternalOperationClaimStatus.Conflict);
             operations.Add(new ExternalOperationRecord
             {
                 BillingAccountId = accountId,
@@ -122,8 +131,10 @@ public sealed class ExternalOperationJournal : IExternalOperationJournal, ICheck
         if (updated == 1)
             return new ExternalOperationClaim(ExternalOperationClaimStatus.Acquired, leaseId);
 
-        existing = await FindAsync(context, accountId, kind, cancellationToken)
-            ?? throw new InvalidOperationException("The provider operation disappeared during lease acquisition.");
+        existing = await FindAsync(context, accountId, kind, cancellationToken);
+        if (existing is null)
+            return existingOnly ? new ExternalOperationClaim(ExternalOperationClaimStatus.Conflict)
+                : throw new InvalidOperationException("The provider operation disappeared during lease acquisition.");
         var current = Inspect(existing, operationId, requestData, now);
         if (kind == ExternalOperationKind.Customer && current.Status == ExternalOperationClaimStatus.Completed)
             await VerifyCustomerAssociationAsync(context, accountId, current.ResultReference!, cancellationToken);

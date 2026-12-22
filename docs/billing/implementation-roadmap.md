@@ -90,10 +90,12 @@ deployment.
 
 The experimental initial Checkout UI keeps the operation and purchase
 parameters in tab-scoped storage for same-tab retries and blocks resumption
-when a recorded proposal does not match. This is not cross-device recovery:
-closing the tab or losing its storage requires operator reconciliation. A
+when a recorded proposal does not match. The API can explicitly resume an
+authorized, still-current journaled operation using its proposal and original
+operation ID, but the UI does not yet expose this cross-device recovery. A
 missing proposal or session is not proof that a provider session does not
-exist; do not start a different purchase while the outcome is uncertain.
+exist; without a recorded proposal, operator reconciliation is still required.
+Do not start a different purchase while the outcome is uncertain.
 Replacement attempts and multi-item purchases are not offered. The catalog
 provides codes rather than prices, so the UI directs users to review prices in
 Stripe. Do not present the incomplete workflow as ready until recovery and the

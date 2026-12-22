@@ -370,6 +370,11 @@ public sealed class CheckoutServiceTests
         public Task<string?> FindCompletedCustomerAsync(Guid accountId, CancellationToken cancellationToken) =>
             Task.FromResult(entries.TryGetValue((accountId, ExternalOperationKind.Customer), out var entry) ? entry.Reference : null);
 
+        public Task<ExternalOperationClaim> ClaimExistingCheckoutAsync(Guid accountId, Guid operationId, string requestData, CancellationToken cancellationToken) =>
+            entries.ContainsKey((accountId, ExternalOperationKind.Checkout))
+                ? ClaimAsync(accountId, ExternalOperationKind.Checkout, operationId, requestData, cancellationToken)
+                : Task.FromResult(new ExternalOperationClaim(ExternalOperationClaimStatus.Conflict));
+
         public Task<ExternalOperationClaim> ClaimReplacementAsync(Guid accountId, string previousReference, Guid operationId, string requestData,
             CancellationToken cancellationToken)
         {

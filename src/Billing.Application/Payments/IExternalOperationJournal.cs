@@ -20,6 +20,15 @@ public interface IExternalOperationJournal
     Task<ExternalOperationClaim> ClaimAsync(Guid accountId, ExternalOperationKind kind, Guid operationId, string requestData,
         CancellationToken cancellationToken);
 
+    /// <summary>Claims only the current Checkout operation; never inserts or replaces one.</summary>
+    /// <param name="accountId">The paying account.</param>
+    /// <param name="operationId">The expected existing operation identifier.</param>
+    /// <param name="requestData">The canonical server-resolved operation parameters.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The claim or conflict if the expected operation is not current.</returns>
+    Task<ExternalOperationClaim> ClaimExistingCheckoutAsync(Guid accountId, Guid operationId, string requestData,
+        CancellationToken cancellationToken);
+
     /// <summary>Releases a Checkout lease after a failure known to precede session creation.</summary>
     /// <remarks>Never call this after attempting to create a provider session, whose outcome may be uncertain.</remarks>
     /// <param name="accountId">The paying account.</param>
