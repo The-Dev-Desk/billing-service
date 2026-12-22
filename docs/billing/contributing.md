@@ -949,6 +949,25 @@ when the environment uses named workload profiles, set it to the existing
 Consumption profile name to avoid drift from Azure's selected profile. Verify
 the profile and its costs before selecting it.
 
+The app and its identities use the existing `resource_group_name` by default.
+When moving workloads to a different group, `identity_resource_group_name`
+can instead select the existing group that holds both Billing identities. This
+can preserve their principal IDs and permissions when their existing names and
+locations are also retained. Verify the saved plan and current identities
+before relying on it. It does not import or move identities, and both
+identities use the selected group.
+To create a separate, new Billing group, set `create_resource_group = true`
+and provide that group's name. The group is protected by `prevent_destroy`;
+disabling the option or changing its name after creation requires a separately
+reviewed state and resource-lifecycle plan. This does not move the Billing
+database: it remains a child of the configured SQL server. Review
+cross-resource-group environment access, networking, state, costs, and the
+complete plan before enabling the option. Moving or renaming the app and
+managed identity can cause Terraform to delete them before creating
+replacements. The new identity has a different principal and requires its own
+reviewed Azure and database permissions. Plan downtime and rollback; do not
+assume the old app remains available.
+
 The manual **Publish development images** workflow can publish the API and
 migration images to GitHub Container Registry, but it does not deploy them or
 run a migration. Before dispatching it from the current `main` commit, configure

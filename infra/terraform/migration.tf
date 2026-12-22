@@ -2,7 +2,7 @@ resource "azurerm_user_assigned_identity" "migration" {
   count = var.migration_job == null ? 0 : 1
 
   name                = var.migration_job.identity_name
-  resource_group_name = var.resource_group_name
+  resource_group_name = local.billing_identity_resource_group_name
   location            = var.location
 }
 
@@ -19,7 +19,7 @@ resource "azurerm_container_app_job" "migration" {
 
   name                         = var.migration_job.name
   location                     = var.location
-  resource_group_name          = var.resource_group_name
+  resource_group_name          = local.billing_resource_group_name
   container_app_environment_id = var.container_app_environment_id
   replica_timeout_in_seconds   = 1800
   replica_retry_limit          = 0
