@@ -1,6 +1,6 @@
 output "database_id" {
   description = "Resource ID of the separate Billing database."
-  value       = azurerm_mssql_database.billing.id
+  value       = local.billing_database_id
 }
 
 output "migration_identity_principal_id" {
