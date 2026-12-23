@@ -152,11 +152,32 @@ variable "database_name" {
 }
 
 variable "database_sku" {
-  description = "Explicit Azure SQL database SKU selected after reviewing pricing and availability."
+  description = "Explicit Azure SQL database SKU selected after reviewing pricing and availability; use GP_S_Gen5_2 for the serverless options."
   type        = string
 
   validation {
-    condition     = length(trimspace(var.database_sku)) > 0 && var.database_sku == trimspace(var.database_sku)
-    error_message = "An explicit database SKU without surrounding whitespace is required."
+    condition = (
+      length(trimspace(var.database_sku)) > 0 &&
+      var.database_sku == trimspace(var.database_sku) &&
+      (!(var.database_free_tier || var.database_billable_serverless) || var.database_sku == "GP_S_Gen5_2")
+    )
+    error_message = "Provide an explicit SKU without surrounding whitespace; the serverless options require GP_S_Gen5_2."
+  }
+}
+
+variable "database_free_tier" {
+  description = "Create a new Azure SQL free-tier serverless database that pauses when the free allowance is exhausted. Do not enable for an existing database."
+  type        = bool
+  default     = false
+}
+
+variable "database_billable_serverless" {
+  description = "Explicitly use billable serverless compute with inactivity auto-pause, local backups and a 32 GiB maximum; this does not enable the free tier."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !(var.database_billable_serverless && var.database_free_tier)
+    error_message = "Choose either the free tier or billable serverless, not both."
   }
 }

@@ -55,7 +55,7 @@ resource "azurerm_container_app_job" "migration" {
 
       env {
         name  = "BILLING_MIGRATIONS_CONNECTION"
-        value = "Server=tcp:${element(reverse(split("/", var.sql_server_id)), 0)}.database.windows.net,1433;Database=${azurerm_mssql_database.billing.name};Authentication=Active Directory Managed Identity;User Id=${azurerm_user_assigned_identity.migration[0].client_id};Encrypt=True;TrustServerCertificate=False"
+        value = "Server=tcp:${element(reverse(split("/", var.sql_server_id)), 0)}.database.windows.net,1433;Database=${local.billing_database_name};Authentication=Active Directory Managed Identity;User Id=${azurerm_user_assigned_identity.migration[0].client_id};Encrypt=True;TrustServerCertificate=False"
       }
     }
   }

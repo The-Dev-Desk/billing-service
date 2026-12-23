@@ -925,6 +925,8 @@ container_app_environment_id = "<your-existing-container-apps-environment-resour
 sql_server_id                = "<your-existing-sql-server-resource-id>"
 database_name                = "<your-separate-billing-database-name>"
 database_sku                 = "<your-reviewed-sql-database-sku>"
+database_free_tier           = false # Set true only for a new eligible free-tier database.
+database_billable_serverless = false # Set true only after reviewing billable serverless costs.
 api_name                     = "<your-billing-container-app-name>"
 identity_name                = "<your-billing-api-managed-identity-name>"
 ghcr_owner                   = "<your-lowercase-github-owner>"
@@ -939,6 +941,29 @@ development_registry = {
   password_secret_version = "<32-character-secret-version>"
 }
 ```
+
+For a new eligible development database, `database_free_tier = true` with
+`database_sku = "GP_S_Gen5_2"` requests Azure SQL's serverless free tier. It
+uses local backup redundancy, a 32 GiB maximum and a 15-minute inactivity
+auto-pause, and pauses when the monthly free compute allowance is exhausted.
+Verify subscription and region eligibility, availability, free limits and
+other charges before applying; do not assume the whole environment is free.
+The database can be unavailable after exhausting its allowance.
+
+The free-tier option creates a new database with AzAPI; it cannot convert an
+existing database. The default continues to manage the database with AzureRM,
+with a Terraform `moved` block preserving its state address. Do not switch an
+existing managed database to this option: its destruction is protected and
+requires separate review. Review the saved plan and state ownership before any
+replacement, and never remove the protection to force a plan through.
+
+If the free tier is unavailable, an operator can explicitly choose
+`database_billable_serverless = true` with `database_sku = "GP_S_Gen5_2"`
+instead. This uses a 15-minute inactivity auto-pause, 0.5-vCore minimum,
+32 GiB maximum and local backup redundancy; it is **billable**, including
+storage and applicable backup charges, and is not a spending cap. The free and
+billable options cannot both be enabled. Neither option silently falls back to
+the other.
 
 The optional `api_cpu` defaults to 0.25 vCPU and selects the corresponding
 Consumption-plan memory at 2 GiB per vCPU. Select a supported size after

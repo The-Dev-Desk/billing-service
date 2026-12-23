@@ -8,6 +8,8 @@ mock_provider "azurerm" {
   }
 }
 
+mock_provider "azapi" {}
+
 variables {
   subscription_id              = "00000000-0000-0000-0000-000000000000"
   ghcr_owner                   = "example"
@@ -34,9 +36,10 @@ run "foundation_is_internal_and_disabled" {
     condition = (
       length(azurerm_resource_group.billing) == 0 &&
       azurerm_user_assigned_identity.api.resource_group_name == var.resource_group_name &&
-      azurerm_mssql_database.billing.name == "Billing" &&
-      azurerm_mssql_database.billing.server_id == var.sql_server_id &&
-      azurerm_mssql_database.billing.sku_name == var.database_sku &&
+      azurerm_mssql_database.billing[0].name == "Billing" &&
+      azurerm_mssql_database.billing[0].server_id == var.sql_server_id &&
+      azurerm_mssql_database.billing[0].sku_name == var.database_sku &&
+      length(azapi_resource.free_billing_database) == 0 &&
       azurerm_role_assignment.registry_secret.scope == "${var.development_registry.key_vault_id}/secrets/ghcr-password" &&
       azurerm_role_assignment.registry_secret.role_definition_name == "Key Vault Secrets User" &&
       azurerm_role_assignment.registry_secret.principal_id == azurerm_user_assigned_identity.api.principal_id &&
@@ -118,10 +121,84 @@ run "billing_resource_group_is_explicit" {
       azurerm_user_assigned_identity.migration[0].resource_group_name == one(azurerm_resource_group.billing).name &&
       azurerm_container_app_job.migration[0].resource_group_name == one(azurerm_resource_group.billing).name &&
       azurerm_container_app_job.migration[0].container_app_environment_id == var.container_app_environment_id &&
-      azurerm_mssql_database.billing.server_id == var.sql_server_id
+      azurerm_mssql_database.billing[0].server_id == var.sql_server_id
     )
     error_message = "The opt-in Billing resource group must host the app and identity without moving the shared SQL server."
   }
+}
+
+run "free_tier_creates_new_serverless_database" {
+  command = plan
+
+  variables {
+    database_free_tier = true
+  }
+
+  assert {
+    condition = (
+      length(azurerm_mssql_database.billing) == 0 &&
+      azapi_resource.free_billing_database[0].parent_id == var.sql_server_id &&
+      azapi_resource.free_billing_database[0].name == var.database_name &&
+      azapi_resource.free_billing_database[0].body.sku.name == "GP_S_Gen5" &&
+      azapi_resource.free_billing_database[0].body.sku.capacity == 2 &&
+      azapi_resource.free_billing_database[0].body.properties.useFreeLimit &&
+      azapi_resource.free_billing_database[0].body.properties.freeLimitExhaustionBehavior == "AutoPause" &&
+      azapi_resource.free_billing_database[0].body.properties.autoPauseDelay == 15 &&
+      azapi_resource.free_billing_database[0].body.properties.minCapacity == 0.5 &&
+      azapi_resource.free_billing_database[0].body.properties.maxSizeBytes == 34359738368 &&
+      azapi_resource.free_billing_database[0].body.properties.requestedBackupStorageRedundancy == "Local"
+    )
+    error_message = "A new free-tier database must use serverless compute and pause at the free limit."
+  }
+}
+
+run "free_tier_rejects_other_skus" {
+  command = plan
+
+  variables {
+    database_free_tier = true
+    database_sku       = "S0"
+  }
+  expect_failures = [var.database_sku]
+}
+
+run "billable_serverless_auto_pauses" {
+  command = plan
+
+  variables {
+    database_billable_serverless = true
+  }
+
+  assert {
+    condition = (
+      length(azapi_resource.free_billing_database) == 0 &&
+      azurerm_mssql_database.billing[0].auto_pause_delay_in_minutes == 15 &&
+      azurerm_mssql_database.billing[0].min_capacity == 0.5 &&
+      azurerm_mssql_database.billing[0].max_size_gb == 32 &&
+      azurerm_mssql_database.billing[0].storage_account_type == "Local"
+    )
+    error_message = "The explicitly billable serverless database must use the requested cost controls."
+  }
+}
+
+run "reject_conflicting_serverless_modes" {
+  command = plan
+
+  variables {
+    database_free_tier           = true
+    database_billable_serverless = true
+  }
+  expect_failures = [var.database_billable_serverless]
+}
+
+run "billable_serverless_rejects_other_skus" {
+  command = plan
+
+  variables {
+    database_billable_serverless = true
+    database_sku                 = "S0"
+  }
+  expect_failures = [var.database_sku]
 }
 
 run "billing_workloads_can_preserve_existing_identities" {
@@ -447,4 +524,23 @@ run "require_explicit_database_sku" {
     database_sku = ""
   }
   expect_failures = [var.database_sku]
+}
+
+run "legacy_managed_database" {
+  command   = apply
+  state_key = "database-state-move"
+
+  module {
+    source = "./tests/fixtures/legacy_database"
+  }
+}
+
+run "default_preserves_managed_database" {
+  command   = plan
+  state_key = "database-state-move"
+
+  assert {
+    condition     = azurerm_mssql_database.billing[0].id == run.legacy_managed_database.database_id
+    error_message = "The existing Billing database must retain its state identity when the free tier is disabled."
+  }
 }
