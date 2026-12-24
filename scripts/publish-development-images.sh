@@ -28,4 +28,7 @@ for name in api migrate; do
 		exit 1
 	fi
 	echo "- billing-${name}: \`${image}@${digest}\`" >> "$GITHUB_STEP_SUMMARY"
+	if [[ "$name" == migrate ]]; then
+		printf 'migration_image=%s\nmigration_digest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+	fi
 done

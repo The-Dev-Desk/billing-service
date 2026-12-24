@@ -30,6 +30,14 @@ function Get-Hash($job) {
 function gh {
 	$global:LASTEXITCODE = 0
 	if ($global:ghFail) { $global:LASTEXITCODE = 1; return }
+	if ($args[0] -eq 'attestation') {
+		$expected = @('attestation', 'verify', "oci://$($global:parameters.Image)", '--repo', $env:GITHUB_REPOSITORY,
+			'--signer-workflow', "$env:GITHUB_REPOSITORY/.github/workflows/publish-images.yml@refs/heads/main",
+			'--source-digest', $global:parameters.TrustedRevision, '--source-ref', 'refs/heads/main', '--deny-self-hosted-runners')
+		if (($args -join "`n") -cne ($expected -join "`n")) { throw 'Incorrect attestation verification arguments' }
+		if ($global:attestationFail) { $global:LASTEXITCODE = 1 }
+		return
+	}
 	if ($args[1] -like '*/git/ref/heads/main') {
 		$global:headReads++
 		if ($global:headReads -gt 1 -and $global:secondHead) { return $global:secondHead }
@@ -81,6 +89,7 @@ function Reset-Scenario {
 	$global:statusReads = 0
 	$global:executionName = 'run-123'
 	$global:ghFail = $false
+	$global:attestationFail = $false
 	$global:azFailure = ''
 	$global:hashOverride = ''
 	$env:GITHUB_REF = 'refs/heads/main'
@@ -136,6 +145,7 @@ Test-Scenario 'unlisted requester cannot approve' $false 0 { $global:approvals =
 Test-Scenario 'approval for another environment' $false 0 { $global:approvals = '[{"state":"approved","user":{"id":42,"login":"reviewer"},"environments":[{"id":100,"name":"development-migration"}]}]' }
 Test-Scenario 'rerun rejected' $false 0 { $env:GITHUB_RUN_ATTEMPT = '2' }
 Test-Scenario 'GitHub unavailable' $false 0 { $global:ghFail = $true }
+Test-Scenario 'provenance verification fails' $false 0 { $global:attestationFail = $true }
 Test-Scenario 'untrusted image' $false 0 { $global:parameters.TrustedImage = $image.Replace('b','c') }
 Test-Scenario 'unreviewed job hash' $false 0 { $global:hashOverride = 'c' * 64 }
 Test-Scenario 'mutable image' $false 0 { $global:parameters.Image = 'ghcr.io/example/billing-migrate:latest'; $global:parameters.TrustedImage = $global:parameters.Image }

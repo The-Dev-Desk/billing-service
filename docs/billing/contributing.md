@@ -1130,9 +1130,14 @@ and uses the `development-migration` GitHub environment. Before enabling it:
    bypass it. Do not grant permissions as part of running this workflow.
 3. Review the migration and a verified restorable backup. Verify
 	  that the exact GHCR digest is present and is the trusted migration image for
-	  the current `main` commit. Neither a digest nor an image revision label alone
-   proves build provenance. Until a trustworthy independent verification of
-   publication and revision is available, **do not run this workflow**.
+	  the current `main` commit. The publication workflow creates a GitHub build
+   attestation for the tested migration image. The migration gate verifies it
+   against the exact digest, this repository, the publication workflow, current
+   main revision and GitHub-hosted runner. Verify this mechanism independently
+   for the actual published image before running the migration; a digest or
+   image revision label alone is insufficient. Attestation establishes what the
+   trusted publication workflow claimed, not an independent review of its code
+   or a reproducible build.
 4. Inspect the complete job configuration in a secure context,
 	  including its SQL target, environment, registry, managed identity,
    and image. Confirm its identity is separate from the API identity and has
