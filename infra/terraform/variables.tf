@@ -40,6 +40,39 @@ variable "migration_job" {
   }
 }
 
+variable "migration_starter" {
+  description = "Optional dedicated GitHub OIDC starter for the manual migration job. Creating it grants sensitive job-start access."
+  type = object({
+    identity_name      = string
+    credential_name    = string
+    subject            = string
+    role_name          = string
+    role_definition_id = string
+    role_assignment_id = string
+  })
+  default = null
+
+  validation {
+    condition = var.migration_starter == null ? true : (
+      var.migration_job == null ? false : try((
+        can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{1,126}[A-Za-z0-9_]$", var.migration_starter.identity_name)) &&
+        lower(var.migration_starter.identity_name) != lower(var.identity_name) &&
+        lower(var.migration_starter.identity_name) != lower(var.migration_job.identity_name) &&
+        can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{2,119}$", var.migration_starter.credential_name)) &&
+        (
+          can(regex("^repo:${var.ghcr_owner}/[a-z0-9_.-]+:environment:development-migration$", lower(var.migration_starter.subject))) ||
+          can(regex("^repo:${var.ghcr_owner}@[0-9]+/[a-z0-9_.-]+@[0-9]+:environment:development-migration$", lower(var.migration_starter.subject)))
+        ) &&
+        length(trimspace(var.migration_starter.role_name)) > 0 && length(var.migration_starter.role_name) <= 128 &&
+        var.migration_starter.role_name == trimspace(var.migration_starter.role_name) &&
+        can(regex("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", var.migration_starter.role_definition_id)) &&
+        can(regex("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", var.migration_starter.role_assignment_id))
+      ), false)
+    )
+    error_message = "The starter requires a migration job, a distinct identity, an exact GitHub development-migration environment subject, and valid role IDs."
+  }
+}
+
 variable "resource_group_name" {
   description = "Resource group for the Billing app and, by default, identities; must exist unless create_resource_group is enabled."
   type        = string

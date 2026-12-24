@@ -1105,6 +1105,55 @@ identity's database user and only the permissions needed by the reviewed
 migration. Keep those permissions separate from the API identity and restrict
 who can change or start the job.
 
+The optional `migration_starter` input provisions a separate GitHub OIDC
+identity, one exact environment federated credential, a custom starter role,
+and an assignment scoped to the migration job. It defaults to `null` and
+requires `migration_job`. Use independently generated GUIDs and the exact
+case-sensitive subject for your repository and its `development-migration`
+environment:
+
+```hcl
+migration_starter = {
+  identity_name      = "id-tdd-billing-ghmig-dev-wus3-001"
+  credential_name    = "github-development-migration"
+  subject            = "repo:<owner>@<owner-id>/<repository>@<repository-id>:environment:development-migration"
+  role_name          = "Billing Development Migration Starter"
+  role_definition_id = "<new-role-definition-guid>"
+  role_assignment_id = "<new-role-assignment-guid>"
+}
+```
+
+GitHub may issue a legacy `repo:<owner>/<repository>:environment:development-migration`
+subject for older repositories. Verify the actual subject and organization
+policy rather than assuming either format; do not log the OIDC token. The
+starter is separate from the job's SQL identity and receives no SQL or vault
+grant. The job-start action nevertheless permits sensitive template overrides;
+only trusted operators may control this identity and environment. The
+resources have `prevent_destroy`: removing the input after provisioning
+requires an explicitly reviewed lifecycle change, not a routine apply.
+Emergency access revocation remains an Azure operation and must be reconciled
+with Terraform afterward.
+
+For an existing manually provisioned starter, inventory and back up state,
+freeze writers, and import the identity, federated credential, role definition
+and exact-job role assignment into their corresponding
+addresses using a fresh reviewed plan:
+
+- `azurerm_user_assigned_identity.migration_starter[0]`: identity resource ID.
+- `azurerm_federated_identity_credential.migration_starter[0]`: federated
+  credential resource ID beneath that identity.
+- `azurerm_role_definition.migration_starter[0]`: the Azure provider's
+  `<role-definition-resource-id>|<resource-group-scope>` composite import ID.
+- `azurerm_role_assignment.migration_starter[0]`: role assignment resource
+  ID at the exact migration job.
+
+The Terraform operator needs the reviewed managed-identity, federated
+credential, role-definition and role-assignment permissions for this stage.
+Never allow a plan to replace an existing starter or its credential without a
+separate access and recovery review. An import or successful plan does not
+test the GitHub token exchange; verify it separately before relying on the
+workflow.
+
 ### Approval-gated development migration
 
 The manual `Migrate development database` workflow runs only on current `main`
@@ -1138,9 +1187,11 @@ and uses the `development-migration` GitHub environment. Before enabling it:
    image revision label alone is insufficient. Attestation establishes what the
    trusted publication workflow claimed, not an independent review of its code
    or a reproducible build.
-4. Inspect the complete job configuration in a secure context,
-	  including its SQL target, environment, registry, managed identity,
-   and image. Confirm its identity is separate from the API identity and has
+4. First exclude other job starters, job configuration writers, and other
+   database migration mechanisms, retaining that freeze through execution.
+   Review its SQL target, environment, registry, managed identity, and image
+   using the captured job snapshot in the next step. Confirm the identity is
+   separate from the API identity and has
 	  only the reviewed database permissions. The gate permits exactly one
    versioned Key Vault registry secret reference and requires the foundation's
    1,800-second replica timeout. Set environment variables
@@ -1149,25 +1200,29 @@ and uses the `development-migration` GitHub environment. Before enabling it:
    `MIGRATION_TRUSTED_REVISION` to the reviewed values. The revision is the
    full lowercase current main commit SHA; the image must be the full lowercase
 	  `ghcr.io/<your-lowercase-github-owner>/billing-migrate@sha256:<digest>` reference.
-5. After reviewing the job, compute its configuration fingerprint with the
-   following read-only PowerShell commands in a secure operator session. They
-   print only the hash, not the job configuration; do not enable shell tracing
-   or log the returned configuration. Set environment variable
-   `MIGRATION_TRUSTED_JOB_SHA256` to the resulting lowercase hash. Repeat the
-   review and update the trusted values whenever the reviewed image, revision,
-   or configuration changes. GitHub repository-level fallback variables must
-   be equally restricted; do not let untrusted users change any trusted value.
+5. Capture the job in a secure PowerShell 7 operator session without logging
+   the configuration:
 
    ```powershell
 	  $json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}' --output json --only-show-errors
    if ($LASTEXITCODE -ne 0) { throw 'Unable to read the job.' }
-   $canonical = ($json -join "`n" | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress)
+   $job = $json -join "`n" | ConvertFrom-Json
+   ```
+
+   Inspect and review `$job` in that secure session, including its SQL target,
+   identity, registry and secrets. Without fetching another snapshot, hash the
+   reviewed object and set `MIGRATION_TRUSTED_JOB_SHA256` to the result:
+
+   ```powershell
+   $canonical = $job | ConvertTo-Json -Depth 100 -Compress
    [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
    ```
 
-   Use PowerShell 7 and the same Azure CLI output shape as the GitHub runner;
-   serialization or provider changes can alter the fingerprint and fail closed.
-   Recompute fingerprints created before the query included the workload profile.
+   Repeat the review whenever the image, revision or configuration changes.
+   Restrict repository-level fallback variables as well. Use the same Azure
+   CLI output shape as the GitHub runner; serialization or provider changes
+   can alter the fingerprint and fail closed. Recompute fingerprints created
+   before the query included the workload profile.
 
 Before each run, confirm no other migration is active and keep all other job
 starters and configuration writers excluded until this run finishes. GitHub

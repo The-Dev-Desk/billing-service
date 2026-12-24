@@ -87,6 +87,16 @@ run "foundation_is_internal_and_disabled" {
     condition     = length(azurerm_container_app_job.migration) == 0 && length(azurerm_user_assigned_identity.migration) == 0
     error_message = "The migration job and its identity must be disabled by default."
   }
+
+  assert {
+    condition = (
+      length(azurerm_user_assigned_identity.migration_starter) == 0 &&
+      length(azurerm_federated_identity_credential.migration_starter) == 0 &&
+      length(azurerm_role_definition.migration_starter) == 0 &&
+      length(azurerm_role_assignment.migration_starter) == 0
+    )
+    error_message = "The sensitive migration starter must be disabled by default."
+  }
 }
 
 run "database_identity_stage_omits_workload" {
@@ -419,6 +429,108 @@ run "migration_job_is_manual_and_separate" {
     )
     error_message = "The migration job must use the Billing database, managed identity, and encrypted SQL connection."
   }
+}
+
+run "migration_starter_is_job_scoped" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+    migration_starter = {
+      identity_name      = "billing-gh-migration-starter"
+      credential_name    = "github-development-migration"
+      subject            = "repo:example@123/billing@456:environment:development-migration"
+      role_name          = "Billing Development Migration Starter"
+      role_definition_id = "11111111-1111-1111-1111-111111111111"
+      role_assignment_id = "22222222-2222-2222-2222-222222222222"
+    }
+  }
+
+  override_resource {
+    target          = azurerm_container_app_job.migration[0]
+    override_during = plan
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.App/jobs/billing-migrate"
+    }
+  }
+
+  assert {
+    condition = (
+      azurerm_user_assigned_identity.migration_starter[0].name == var.migration_starter.identity_name &&
+      azurerm_federated_identity_credential.migration_starter[0].subject == var.migration_starter.subject &&
+      azurerm_federated_identity_credential.migration_starter[0].issuer == "https://token.actions.githubusercontent.com" &&
+      toset(azurerm_federated_identity_credential.migration_starter[0].audience) == toset(["api://AzureADTokenExchange"]) &&
+      azurerm_role_definition.migration_starter[0].scope == local.migration_starter_scope &&
+      toset(azurerm_role_definition.migration_starter[0].assignable_scopes) == toset([local.migration_starter_scope]) &&
+      toset(azurerm_role_definition.migration_starter[0].permissions[0].actions) == toset([
+        "Microsoft.App/jobs/read",
+        "Microsoft.App/jobs/executions/read",
+        "Microsoft.App/jobs/execution/read",
+        "Microsoft.App/jobs/start/action",
+      ]) &&
+      azurerm_role_assignment.migration_starter[0].scope == azurerm_container_app_job.migration[0].id &&
+      azurerm_role_assignment.migration_starter[0].principal_id == azurerm_user_assigned_identity.migration_starter[0].principal_id
+    )
+    error_message = "The starter must use exact GitHub federation and only the job-scoped starter role."
+  }
+}
+
+run "migration_starter_requires_job" {
+  command = plan
+  variables {
+    migration_starter = {
+      identity_name      = "billing-gh-migration-starter"
+      credential_name    = "github-development-migration"
+      subject            = "repo:example/billing:environment:development-migration"
+      role_name          = "Billing Development Migration Starter"
+      role_definition_id = "11111111-1111-1111-1111-111111111111"
+      role_assignment_id = "22222222-2222-2222-2222-222222222222"
+    }
+  }
+  expect_failures = [var.migration_starter]
+}
+
+run "migration_starter_rejects_foreign_subject" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+    migration_starter = {
+      identity_name      = "billing-gh-migration-starter"
+      credential_name    = "github-development-migration"
+      subject            = "repo:other/billing:environment:development-migration"
+      role_name          = "Billing Development Migration Starter"
+      role_definition_id = "11111111-1111-1111-1111-111111111111"
+      role_assignment_id = "22222222-2222-2222-2222-222222222222"
+    }
+  }
+  expect_failures = [var.migration_starter]
+}
+
+run "migration_starter_rejects_null_fields" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+    migration_starter = {
+      identity_name      = null
+      credential_name    = "github-development-migration"
+      subject            = "repo:example/billing:environment:development-migration"
+      role_name          = "Billing Development Migration Starter"
+      role_definition_id = "11111111-1111-1111-1111-111111111111"
+      role_assignment_id = "22222222-2222-2222-2222-222222222222"
+    }
+  }
+  expect_failures = [var.migration_starter]
 }
 
 run "reject_invalid_migration_workload_profile" {
