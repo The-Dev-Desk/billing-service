@@ -70,6 +70,12 @@ variable "container_app_environment_id" {
   type        = string
 }
 
+variable "deploy_api" {
+  description = "Deploy the internal Billing API and its registry-secret assignment. Set false only after reviewing any existing workload removal."
+  type        = bool
+  default     = true
+}
+
 variable "development_registry" {
   description = "GHCR username and versioned Key Vault secret reference. The password value is never a Terraform input."
   type = object({
@@ -78,25 +84,27 @@ variable "development_registry" {
     password_secret_name    = string
     password_secret_version = string
   })
+  default = null
 
   validation {
-    condition = (
+    condition = var.development_registry == null ? (!var.deploy_api && var.migration_job == null) : (
       length(trimspace(var.development_registry.username)) > 0 &&
       var.development_registry.username == trimspace(var.development_registry.username) &&
       can(regex("^/subscriptions/[^/]+/resourcegroups/[^/]+/providers/microsoft[.]keyvault/vaults/[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$", lower(var.development_registry.key_vault_id))) &&
       can(regex("^[a-zA-Z0-9-]+$", var.development_registry.password_secret_name)) &&
       can(regex("^[a-fA-F0-9]{32}$", var.development_registry.password_secret_version))
     )
-    error_message = "Provide a GHCR username, Key Vault resource ID, secret name, and explicit 32-character secret version."
+    error_message = "The API and migration job require a GHCR username, Key Vault resource ID, secret name, and explicit 32-character secret version."
   }
 }
 
 variable "app_image" {
   description = "Billing API image in GHCR, pinned by SHA-256 digest."
   type        = string
+  default     = null
 
   validation {
-    condition = can(regex("^ghcr[.]io/[a-z0-9-]+/billing-api@sha256:[a-f0-9]{64}$", var.app_image)) && startswith(
+    condition = var.app_image == null ? !var.deploy_api : can(regex("^ghcr[.]io/[a-z0-9-]+/billing-api@sha256:[a-f0-9]{64}$", var.app_image)) && startswith(
       var.app_image, "ghcr.io/${var.ghcr_owner}/billing-api@sha256:"
     )
     error_message = "The API image must be the Billing GHCR package pinned by a lowercase SHA-256 digest."

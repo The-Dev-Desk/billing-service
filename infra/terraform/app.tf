@@ -1,8 +1,8 @@
 locals {
   billing_resource_group_name          = var.create_resource_group ? azurerm_resource_group.billing[0].name : var.resource_group_name
   billing_identity_resource_group_name = var.identity_resource_group_name == null ? local.billing_resource_group_name : var.identity_resource_group_name
-  registry_secret_scope                = "${var.development_registry.key_vault_id}/secrets/${var.development_registry.password_secret_name}"
-  registry_secret_url                  = "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net/secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
+  registry_secret_scope                = var.development_registry == null ? null : "${var.development_registry.key_vault_id}/secrets/${var.development_registry.password_secret_name}"
+  registry_secret_url                  = var.development_registry == null ? null : "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net/secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
 }
 
 resource "azurerm_resource_group" "billing" {
@@ -23,12 +23,21 @@ resource "azurerm_user_assigned_identity" "api" {
 }
 
 resource "azurerm_role_assignment" "registry_secret" {
+  count = var.deploy_api ? 1 : 0
+
   scope                = local.registry_secret_scope
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.api.principal_id
 }
 
+moved {
+  from = azurerm_role_assignment.registry_secret
+  to   = azurerm_role_assignment.registry_secret[0]
+}
+
 resource "azurerm_container_app" "api" {
+  count = var.deploy_api ? 1 : 0
+
   name                         = var.api_name
   resource_group_name          = local.billing_resource_group_name
   container_app_environment_id = var.container_app_environment_id
@@ -100,4 +109,9 @@ resource "azurerm_container_app" "api" {
   }
 
   depends_on = [azurerm_role_assignment.registry_secret]
+}
+
+moved {
+  from = azurerm_container_app.api
+  to   = azurerm_container_app.api[0]
 }

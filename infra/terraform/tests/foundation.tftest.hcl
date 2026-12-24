@@ -40,32 +40,32 @@ run "foundation_is_internal_and_disabled" {
       azurerm_mssql_database.billing[0].server_id == var.sql_server_id &&
       azurerm_mssql_database.billing[0].sku_name == var.database_sku &&
       length(azapi_resource.free_billing_database) == 0 &&
-      azurerm_role_assignment.registry_secret.scope == "${var.development_registry.key_vault_id}/secrets/ghcr-password" &&
-      azurerm_role_assignment.registry_secret.role_definition_name == "Key Vault Secrets User" &&
-      azurerm_role_assignment.registry_secret.principal_id == azurerm_user_assigned_identity.api.principal_id &&
-      contains(azurerm_container_app.api.identity[0].identity_ids, azurerm_user_assigned_identity.api.id) &&
-      azurerm_container_app.api.registry[0].server == "ghcr.io" &&
-      azurerm_container_app.api.registry[0].username == var.development_registry.username &&
-      azurerm_container_app.api.registry[0].password_secret_name == "registry-password" &&
-      one(azurerm_container_app.api.secret).name == "registry-password" &&
-      one(azurerm_container_app.api.secret).identity == azurerm_user_assigned_identity.api.id &&
-      one(azurerm_container_app.api.secret).key_vault_secret_id == "https://example.vault.azure.net/secrets/ghcr-password/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      azurerm_role_assignment.registry_secret[0].scope == "${var.development_registry.key_vault_id}/secrets/ghcr-password" &&
+      azurerm_role_assignment.registry_secret[0].role_definition_name == "Key Vault Secrets User" &&
+      azurerm_role_assignment.registry_secret[0].principal_id == azurerm_user_assigned_identity.api.principal_id &&
+      contains(azurerm_container_app.api[0].identity[0].identity_ids, azurerm_user_assigned_identity.api.id) &&
+      azurerm_container_app.api[0].registry[0].server == "ghcr.io" &&
+      azurerm_container_app.api[0].registry[0].username == var.development_registry.username &&
+      azurerm_container_app.api[0].registry[0].password_secret_name == "registry-password" &&
+      one(azurerm_container_app.api[0].secret).name == "registry-password" &&
+      one(azurerm_container_app.api[0].secret).identity == azurerm_user_assigned_identity.api.id &&
+      one(azurerm_container_app.api[0].secret).key_vault_secret_id == "https://example.vault.azure.net/secrets/ghcr-password/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     )
     error_message = "The foundation must use a separate Billing database and a versioned, secret-scoped GHCR credential."
   }
 
   assert {
     condition = (
-      !azurerm_container_app.api.ingress[0].external_enabled &&
-      !azurerm_container_app.api.ingress[0].allow_insecure_connections &&
-      azurerm_container_app.api.ingress[0].target_port == 8080 &&
-      azurerm_container_app.api.workload_profile_name == null &&
-      azurerm_container_app.api.template[0].min_replicas == 0 &&
-      azurerm_container_app.api.template[0].max_replicas == 1 &&
-      azurerm_container_app.api.template[0].container[0].cpu == 0.25 &&
-      azurerm_container_app.api.template[0].container[0].memory == "0.5Gi" &&
-      azurerm_container_app.api.template[0].container[0].image == var.app_image &&
-      azurerm_container_app.api.template[0].container[0].liveness_probe[0].path == "/health"
+      !azurerm_container_app.api[0].ingress[0].external_enabled &&
+      !azurerm_container_app.api[0].ingress[0].allow_insecure_connections &&
+      azurerm_container_app.api[0].ingress[0].target_port == 8080 &&
+      azurerm_container_app.api[0].workload_profile_name == null &&
+      azurerm_container_app.api[0].template[0].min_replicas == 0 &&
+      azurerm_container_app.api[0].template[0].max_replicas == 1 &&
+      azurerm_container_app.api[0].template[0].container[0].cpu == 0.25 &&
+      azurerm_container_app.api[0].template[0].container[0].memory == "0.5Gi" &&
+      azurerm_container_app.api[0].template[0].container[0].image == var.app_image &&
+      azurerm_container_app.api[0].template[0].container[0].liveness_probe[0].path == "/health"
     )
     error_message = "The API must use internal TLS-only ingress, the pinned image and the liveness endpoint."
   }
@@ -78,7 +78,7 @@ run "foundation_is_internal_and_disabled" {
         Billing__Accounts__Enabled          = "false"
         Billing__Webhooks__Enabled          = "false"
         Billing__WebhookProcessing__Enabled = "false"
-      } : lookup({ for setting in azurerm_container_app.api.template[0].container[0].env : setting.name => setting.value }, name, null) == value
+      } : lookup({ for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.name => setting.value }, name, null) == value
     ])
     error_message = "The deployed foundation must run in Production with billing and webhook routes disabled."
   }
@@ -87,6 +87,56 @@ run "foundation_is_internal_and_disabled" {
     condition     = length(azurerm_container_app_job.migration) == 0 && length(azurerm_user_assigned_identity.migration) == 0
     error_message = "The migration job and its identity must be disabled by default."
   }
+}
+
+run "database_identity_stage_omits_workload" {
+  command = plan
+
+  variables {
+    deploy_api           = false
+    app_image            = null
+    development_registry = null
+    database_free_tier   = true
+  }
+
+  assert {
+    condition = (
+      length(azurerm_container_app.api) == 0 &&
+      length(azurerm_role_assignment.registry_secret) == 0 &&
+      length(azurerm_container_app_job.migration) == 0 &&
+      length(azurerm_user_assigned_identity.migration) == 0 &&
+      azurerm_user_assigned_identity.api.name == var.identity_name &&
+      azapi_resource.free_billing_database[0].name == var.database_name &&
+      output.api_id == null
+    )
+    error_message = "The initial stage must create only the Billing database and API identity, without workload or registry access."
+  }
+}
+
+run "api_requires_registry_and_image" {
+  command = plan
+
+  variables {
+    app_image            = null
+    development_registry = null
+  }
+  expect_failures = [var.app_image, var.development_registry]
+}
+
+run "migration_requires_registry_even_without_api" {
+  command = plan
+
+  variables {
+    deploy_api           = false
+    app_image            = null
+    development_registry = null
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+  expect_failures = [var.development_registry]
 }
 
 run "billing_resource_group_is_explicit" {
@@ -116,8 +166,8 @@ run "billing_resource_group_is_explicit" {
     condition = (
       one(azurerm_resource_group.billing).name == var.resource_group_name &&
       azurerm_user_assigned_identity.api.resource_group_name == one(azurerm_resource_group.billing).name &&
-      azurerm_container_app.api.resource_group_name == one(azurerm_resource_group.billing).name &&
-      azurerm_container_app.api.container_app_environment_id == var.container_app_environment_id &&
+      azurerm_container_app.api[0].resource_group_name == one(azurerm_resource_group.billing).name &&
+      azurerm_container_app.api[0].container_app_environment_id == var.container_app_environment_id &&
       azurerm_user_assigned_identity.migration[0].resource_group_name == one(azurerm_resource_group.billing).name &&
       azurerm_container_app_job.migration[0].resource_group_name == one(azurerm_resource_group.billing).name &&
       azurerm_container_app_job.migration[0].container_app_environment_id == var.container_app_environment_id &&
@@ -217,7 +267,7 @@ run "billing_workloads_can_preserve_existing_identities" {
     condition = (
       azurerm_user_assigned_identity.api.resource_group_name == var.identity_resource_group_name &&
       azurerm_user_assigned_identity.migration[0].resource_group_name == var.identity_resource_group_name &&
-      azurerm_container_app.api.resource_group_name == var.resource_group_name &&
+      azurerm_container_app.api[0].resource_group_name == var.resource_group_name &&
       azurerm_container_app_job.migration[0].resource_group_name == var.resource_group_name
     )
     error_message = "Moving Billing workloads must not require moving their managed identities."
@@ -239,8 +289,8 @@ run "api_consumption_size_is_configurable" {
   }
   assert {
     condition = (
-      azurerm_container_app.api.template[0].container[0].cpu == 1.25 &&
-      azurerm_container_app.api.template[0].container[0].memory == "2.5Gi"
+      azurerm_container_app.api[0].template[0].container[0].cpu == 1.25 &&
+      azurerm_container_app.api[0].template[0].container[0].memory == "2.5Gi"
     )
     error_message = "The API must use the configured Consumption-plan CPU and matching memory."
   }
@@ -252,7 +302,7 @@ run "api_workload_profile_is_configurable" {
     api_workload_profile_name = "Consumption"
   }
   assert {
-    condition     = azurerm_container_app.api.workload_profile_name == "Consumption"
+    condition     = azurerm_container_app.api[0].workload_profile_name == "Consumption"
     error_message = "The API must use the explicitly selected workload profile."
   }
 }
@@ -280,8 +330,8 @@ run "api_consumption_size_allows_workload_profile_maximum" {
   }
   assert {
     condition = (
-      azurerm_container_app.api.template[0].container[0].cpu == 4 &&
-      azurerm_container_app.api.template[0].container[0].memory == "8Gi"
+      azurerm_container_app.api[0].template[0].container[0].cpu == 4 &&
+      azurerm_container_app.api[0].template[0].container[0].memory == "8Gi"
     )
     error_message = "The workload-profile Consumption maximum must use the matching memory size."
   }
