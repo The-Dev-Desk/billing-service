@@ -32,7 +32,7 @@ function gh {
 	if ($global:ghFail) { $global:LASTEXITCODE = 1; return }
 	if ($args[0] -eq 'attestation') {
 		$expected = @('attestation', 'verify', "oci://$($global:parameters.Image)", '--repo', $env:GITHUB_REPOSITORY,
-			'--signer-workflow', "$env:GITHUB_REPOSITORY/.github/workflows/publish-images.yml@refs/heads/main",
+			'--cert-identity', "https://github.com/$env:GITHUB_REPOSITORY/.github/workflows/publish-images.yml@refs/heads/main",
 			'--source-digest', $global:parameters.TrustedRevision, '--source-ref', 'refs/heads/main', '--deny-self-hosted-runners')
 		if (($args -join "`n") -cne ($expected -join "`n")) { throw 'Incorrect attestation verification arguments' }
 		if ($global:attestationFail) { $global:LASTEXITCODE = 1 }

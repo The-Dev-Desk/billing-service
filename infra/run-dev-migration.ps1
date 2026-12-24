@@ -93,7 +93,7 @@ Assert-GitHubGate
 $null = Invoke-CheckedCommand -Program gh -Arguments @(
 	'attestation', 'verify', "oci://$Image",
 	'--repo', $env:GITHUB_REPOSITORY,
-	'--signer-workflow', "$env:GITHUB_REPOSITORY/.github/workflows/publish-images.yml@refs/heads/main",
+	'--cert-identity', "https://github.com/$env:GITHUB_REPOSITORY/.github/workflows/publish-images.yml@refs/heads/main",
 	'--source-digest', $TrustedRevision,
 	'--source-ref', 'refs/heads/main',
 	'--deny-self-hosted-runners'
