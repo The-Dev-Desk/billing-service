@@ -4,11 +4,128 @@ mock_provider "azurerm" {
     defaults = {
       id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/billing-api"
       principal_id = "00000000-0000-0000-0000-000000000001"
+      client_id    = "00000000-0000-0000-0000-000000000004"
     }
   }
 }
 
+run "development_api_uses_references_and_internal_ingress" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      stripe_key              = { name = "stripe-test-key", version = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      checkout = {
+        success_url = "https://ui.example/success"
+        cancel_url  = "https://ui.example/cancel"
+        prices      = { reports = "price_example" }
+      }
+      webhook = { secret_name = "stripe-webhook", secret_version = "cccccccccccccccccccccccccccccccc", processing = true }
+    }
+  }
+
+  assert {
+    condition = (
+      !azurerm_container_app.api[0].ingress[0].external_enabled &&
+      azurerm_container_app.api[0].template[0].min_replicas == 1 &&
+      local.development_environment["Billing__Identity__AllowedClients__0"] == "client-example" &&
+      local.development_environment["Billing__TrustedProxyAddresses__0"] == "10.1.2.3" &&
+      local.development_environment["Billing__Checkout__Prices__reports"] == "price_example" &&
+      strcontains(local.development_environment["ConnectionStrings__Billing"], "Authentication=Active Directory Managed Identity;") &&
+      strcontains(local.development_environment["ConnectionStrings__Billing"], "Database=Billing;") &&
+      azurerm_role_assignment.development_secret["stripe-key"].scope == "${var.development_registry.key_vault_id}/secrets/stripe-test-key" &&
+      azurerm_role_assignment.development_secret["webhook-signing"].scope == "${var.development_registry.key_vault_id}/secrets/stripe-webhook" &&
+      length(azurerm_container_app.api[0].secret) == 3 &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.secret_name if setting.name == "Billing__Stripe__SecretKey"]) == "stripe-key" &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.secret_name if setting.name == "Billing__Stripe__WebhookSecret"]) == "webhook-signing" &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.value if setting.name == "ASPNETCORE_ENVIRONMENT"]) == "Development" &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.value if setting.name == "Billing__WebhookProcessing__Enabled"]) == "true"
+    )
+    error_message = "Development must use managed SQL identity, versioned secret references and internal ingress."
+  }
+}
+
+run "development_rejects_checkout_without_key" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      checkout                = { success_url = "https://ui.example/success", cancel_url = "https://ui.example/cancel", prices = {} }
+    }
+  }
+  expect_failures = [var.development_api]
+}
+
+run "development_webhook_ingestion_without_worker" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      webhook                 = { secret_name = "stripe-webhook", secret_version = "cccccccccccccccccccccccccccccccc" }
+    }
+  }
+  assert {
+    condition = (
+      azurerm_container_app.api[0].template[0].min_replicas == 0 &&
+      length(azurerm_role_assignment.development_secret) == 1 &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.value if setting.name == "Billing__Webhooks__Enabled"]) == "true" &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.value if setting.name == "Billing__WebhookProcessing__Enabled"]) == "false" &&
+      one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.value if setting.name == "Billing__Checkout__Enabled"]) == "false"
+    )
+    error_message = "Webhook ingestion alone must not enable Checkout or the worker."
+  }
+}
+
+run "development_rejects_proxy_range" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["0.0.0.0/0"]
+    }
+  }
+  expect_failures = [var.development_api]
+}
+
 mock_provider "azapi" {}
+
+run "api_ingress_output_uses_container_app_fqdn" {
+  command = plan
+
+  override_resource {
+    target          = azurerm_container_app.api[0]
+    override_during = plan
+    values = {
+      ingress = {
+        fqdn = "billing-api.internal.example.test"
+      }
+    }
+  }
+
+  assert {
+    condition     = output.api_ingress_fqdn == "billing-api.internal.example.test"
+    error_message = "The API ingress output must be the Container App ingress FQDN."
+  }
+}
 
 variables {
   subscription_id              = "00000000-0000-0000-0000-000000000000"
@@ -117,10 +234,50 @@ run "database_identity_stage_omits_workload" {
       length(azurerm_user_assigned_identity.migration) == 0 &&
       azurerm_user_assigned_identity.api.name == var.identity_name &&
       azapi_resource.free_billing_database[0].name == var.database_name &&
-      output.api_id == null
+      output.api_id == null &&
+      output.api_ingress_fqdn == null
     )
     error_message = "The initial stage must create only the Billing database and API identity, without workload or registry access."
   }
+}
+
+run "development_configuration_requires_deployed_api" {
+  command = plan
+
+  variables {
+    deploy_api = false
+    app_image  = null
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      stripe_key              = { name = "stripe-test-key", version = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    }
+  }
+  expect_failures = [var.development_api]
+}
+
+run "development_configuration_requires_registry" {
+  command = plan
+
+  variables {
+    deploy_api           = false
+    app_image            = null
+    development_registry = null
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      stripe_key              = { name = "stripe-test-key", version = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    }
+  }
+  expect_failures = [var.development_api]
 }
 
 run "api_requires_registry_and_image" {

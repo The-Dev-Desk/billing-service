@@ -1,3 +1,4 @@
+using Billing.Api.Features;
 using Billing.Api.Features.BillingAccounts;
 using Billing.Api.Features.Health;
 using Billing.Api.Features.StripeWebhooks;
@@ -19,6 +20,7 @@ builder.AddDevelopmentPaymentMethodPortalServices();
 builder.AddDevelopmentCancellationPortalServices();
 
 var app = builder.Build();
+app.UseDevelopmentForwardedHeaders();
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())

@@ -76,6 +76,11 @@ jobs:
           MIGRATE_IMAGE_ID: ${{ steps.images.outputs.migrate }}
         shell: bash
         run: bash scripts/publish-development-images.sh
+      - name: Attest the tested API image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.published.outputs.api_image }}
+          subject-digest: ${{ steps.published.outputs.api_digest }}
       - name: Attest the tested migration image
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:

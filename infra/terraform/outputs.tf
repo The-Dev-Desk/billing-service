@@ -22,3 +22,8 @@ output "api_id" {
   description = "Resource ID of the internal Billing Container App."
   value       = try(azurerm_container_app.api[0].id, null)
 }
+
+output "api_ingress_fqdn" {
+  description = "FQDN reported by the internal Billing Container App ingress."
+  value       = try(azurerm_container_app.api[0].ingress[0].fqdn, null)
+}

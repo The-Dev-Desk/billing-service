@@ -904,10 +904,10 @@ Its dedicated managed identity receives `Key Vault Secrets User` scoped to that
 secret. Terraform never reads the password value; provision and rotate the
 credential separately, with least-privilege package access. Confirm the Key Vault
 uses Azure RBAC and is reachable from the Container Apps environment. It runs in
-Production with account, webhook, and worker
-features explicitly disabled; `/health` is liveness only. No API database access,
-application secrets, public API routing, alerts, or deployment automation are wired. This is
-not a functional Billing deployment or a production release.
+Production with account, webhook, and worker features disabled by default;
+`/health` is liveness only. An explicit development configuration can opt in
+to test-only functionality as described below, but public routing, alerts and
+end-to-end deployment remain unverified. This is not a production release.
 
 For an initial database and managed-identity-only stage, set `deploy_api = false`
 and omit `app_image` and `development_registry`; leave `migration_job` unset.
@@ -917,6 +917,55 @@ review the entire plan and ownership before applying. To enable the API or
 migration job later, provide their reviewed image and registry inputs and
 review a new plan; this stage does not establish database permissions or
 secret connectivity.
+
+### Optional development API
+
+The optional `development_api` object requires `deploy_api = true` and an
+existing registry configuration. It enables development payer routes, which
+still require authorized owners and recent Auth0 MFA evidence. Deferring MFA
+does not bypass these checks. Use only test accounts and Stripe test-mode data.
+
+```hcl
+development_api = {
+  identity_authority      = "https://<auth0-domain>/"
+  identity_audience       = "<identity-api-audience>"
+  identity_origin         = "https://<verified-identity-api-origin>/"
+  mfa_claim_namespace     = "https://<mfa-claim-namespace>/"
+  allowed_clients         = ["<approved-human-client-id>"]
+  trusted_proxy_addresses = ["<verified-immediate-proxy-ipv4>"]
+  stripe_key = {
+    name    = "<test-key-secret-name>"
+    version = "<32-character-secret-version>"
+  }
+  checkout = {
+    success_url = "https://<verified-ui-origin>/success"
+    cancel_url  = "https://<verified-ui-origin>/cancel"
+    prices      = { reports = "<sandbox-price-id>" }
+  }
+  webhook = {
+    secret_name    = "<webhook-signing-secret-name>"
+    secret_version = "<32-character-secret-version>"
+    processing     = false
+  }
+}
+```
+
+Omit `checkout`, `webhook`, and `stripe_key` when they are not needed.
+Checkout and webhook processing require a test key; webhook ingestion requires
+a distinct signing secret. Provision all secret values separately in the
+existing Key Vault, not in Terraform inputs. Terraform grants the API identity
+access at each secret-name scope; the container references pinned versions.
+It configures managed-identity SQL authentication, but the separate database
+principal and least-privilege permissions must still be provisioned and verified.
+
+Ingress remains internal. Proxy addresses must identify the exact immediate
+IPv4 proxies and are trusted for one `X-Forwarded-Proto` hop only. Verify the
+actual ingress path strips client-supplied forwarding headers and that only the
+reviewed edge can reach the app; do not enable this configuration when that
+boundary is unknown. A webhook also requires a separately reviewed public HTTPS
+route and Stripe destination. `api_ingress_fqdn` is null until the app exists,
+and does not prove DNS, TLS or connectivity. Enabling webhook processing sets
+one minimum replica and can incur ongoing charges.
 
 Use the following shape for an ignored, access-controlled Terraform variable
 file. Replace every placeholder with resources and images you are authorized to
@@ -1015,8 +1064,12 @@ The workflow requires `PUBLISH` confirmation and successful latest main-branch
 CI, migration-image, and Terraform checks for that commit. It rebuilds both
 images, tests those exact images, scans for fixable high and critical issues,
 then publishes them and reports immutable digests in the job summary. If main
-moves during validation, dispatch again. A failure during publication may leave
-one image in the registry; a failed run is not an approved image pair. Review
+moves during validation, dispatch again. The workflow attests both image
+digests; verify the exact digest, repository, workflow, revision and runner
+before deployment. Images published before the API attestation was added need
+to be republished. Attestations do not replace configuration or workflow review.
+A failure during publication may leave one image in the registry; a failed run
+is not an approved image pair. Review
 package access, retention, and current GitHub Container Registry charges before
 use. Required reviewers may be unavailable for private repositories on some
 GitHub plans; verify [environment protection availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
