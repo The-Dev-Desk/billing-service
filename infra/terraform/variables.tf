@@ -60,8 +60,8 @@ variable "migration_starter" {
         lower(var.migration_starter.identity_name) != lower(var.migration_job.identity_name) &&
         can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{2,119}$", var.migration_starter.credential_name)) &&
         (
-          can(regex("^repo:${var.ghcr_owner}/[a-z0-9_.-]+:environment:development-migration$", lower(var.migration_starter.subject))) ||
-          can(regex("^repo:${var.ghcr_owner}@[0-9]+/[a-z0-9_.-]+@[0-9]+:environment:development-migration$", lower(var.migration_starter.subject)))
+          can(regex("^repo:(?i:${var.ghcr_owner})/[A-Za-z0-9_.-]+:environment:development-migration$", var.migration_starter.subject)) ||
+          can(regex("^repo:(?i:${var.ghcr_owner})@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+:environment:development-migration$", var.migration_starter.subject))
         ) &&
         length(trimspace(var.migration_starter.role_name)) > 0 && length(var.migration_starter.role_name) <= 128 &&
         var.migration_starter.role_name == trimspace(var.migration_starter.role_name) &&

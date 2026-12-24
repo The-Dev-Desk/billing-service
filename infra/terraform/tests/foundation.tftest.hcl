@@ -442,7 +442,7 @@ run "migration_starter_is_job_scoped" {
     migration_starter = {
       identity_name      = "billing-gh-migration-starter"
       credential_name    = "github-development-migration"
-      subject            = "repo:example@123/billing@456:environment:development-migration"
+      subject            = "repo:Example@123/Billing@456:environment:development-migration"
       role_name          = "Billing Development Migration Starter"
       role_definition_id = "11111111-1111-1111-1111-111111111111"
       role_assignment_id = "22222222-2222-2222-2222-222222222222"
@@ -525,6 +525,26 @@ run "migration_starter_rejects_null_fields" {
       identity_name      = null
       credential_name    = "github-development-migration"
       subject            = "repo:example/billing:environment:development-migration"
+      role_name          = "Billing Development Migration Starter"
+      role_definition_id = "11111111-1111-1111-1111-111111111111"
+      role_assignment_id = "22222222-2222-2222-2222-222222222222"
+    }
+  }
+  expect_failures = [var.migration_starter]
+}
+
+run "migration_starter_rejects_wrong_environment_case" {
+  command = plan
+  variables {
+    migration_job = {
+      name          = "billing-migrate"
+      identity_name = "billing-migration-identity"
+      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    }
+    migration_starter = {
+      identity_name      = "billing-gh-migration-starter"
+      credential_name    = "github-development-migration"
+      subject            = "repo:example/billing:environment:DEVELOPMENT-MIGRATION"
       role_name          = "Billing Development Migration Starter"
       role_definition_id = "11111111-1111-1111-1111-111111111111"
       role_assignment_id = "22222222-2222-2222-2222-222222222222"
