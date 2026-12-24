@@ -193,7 +193,7 @@ run "free_tier_creates_new_serverless_database" {
       azapi_resource.free_billing_database[0].body.sku.capacity == 2 &&
       azapi_resource.free_billing_database[0].body.properties.useFreeLimit &&
       azapi_resource.free_billing_database[0].body.properties.freeLimitExhaustionBehavior == "AutoPause" &&
-      azapi_resource.free_billing_database[0].body.properties.autoPauseDelay == 15 &&
+      azapi_resource.free_billing_database[0].body.properties.autoPauseDelay == 60 &&
       azapi_resource.free_billing_database[0].body.properties.minCapacity == 0.5 &&
       azapi_resource.free_billing_database[0].body.properties.maxSizeBytes == 34359738368 &&
       azapi_resource.free_billing_database[0].body.properties.requestedBackupStorageRedundancy == "Local"

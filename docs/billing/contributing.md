@@ -953,7 +953,7 @@ development_registry = {
 
 For a new eligible development database, `database_free_tier = true` with
 `database_sku = "GP_S_Gen5_2"` requests Azure SQL's serverless free tier. It
-uses local backup redundancy, a 32 GiB maximum and a 15-minute inactivity
+uses local backup redundancy, a 32 GiB maximum and a 60-minute inactivity
 auto-pause, and pauses when the monthly free compute allowance is exhausted.
 Verify subscription and region eligibility, availability, free limits and
 other charges before applying; do not assume the whole environment is free.
