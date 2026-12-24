@@ -909,6 +909,15 @@ features explicitly disabled; `/health` is liveness only. No API database access
 application secrets, public API routing, alerts, or deployment automation are wired. This is
 not a functional Billing deployment or a production release.
 
+For an initial database and managed-identity-only stage, set `deploy_api = false`
+and omit `app_image` and `development_registry`; leave `migration_job` unset.
+The API and its registry role assignment will not be created. Changing this
+setting on an existing deployment proposes removal of those resources, so
+review the entire plan and ownership before applying. To enable the API or
+migration job later, provide their reviewed image and registry inputs and
+review a new plan; this stage does not establish database permissions or
+secret connectivity.
+
 Use the following shape for an ignored, access-controlled Terraform variable
 file. Replace every placeholder with resources and images you are authorized to
 use. Choose a separate Billing database and an explicit SKU after reviewing

@@ -20,5 +20,5 @@ output "api_identity_principal_id" {
 
 output "api_id" {
   description = "Resource ID of the internal Billing Container App."
-  value       = azurerm_container_app.api.id
+  value       = try(azurerm_container_app.api[0].id, null)
 }
