@@ -12,7 +12,7 @@ $identity = '/subscriptions/sub/resourcegroups/rg/providers/microsoft.managedide
 function New-Job {
 	return [ordered]@{
 		id = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/jobs/migration'
-		location = 'example'; environmentId = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/dev'
+		location = 'example'; environmentId = '/subscriptions/sub/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/dev'; workloadProfileName = 'Consumption'
 		identity = @{ type = 'UserAssigned'; userAssignedIdentities = @{ $identity = @{} } }
 		configuration = @{
 			triggerType = 'Manual'; manualTriggerConfig = @{ parallelism = 1; replicaCompletionCount = 1 }
@@ -52,6 +52,9 @@ function az {
 	if ($global:azFailure -eq $command) { $global:LASTEXITCODE = 1; return }
 	switch ($command) {
 		'containerapp job show' {
+			$queryIndex = [array]::IndexOf($args, '--query')
+			$expectedQuery = '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}'
+			if ($queryIndex -lt 0 -or $args[$queryIndex + 1] -cne $expectedQuery) { throw 'The reviewed job query is incomplete.' }
 			$global:showCount++
 			if ($global:showCount -gt 1 -and $global:changedJob) { return ($global:changedJob | ConvertTo-Json -Depth 100 -Compress) }
 			return ($global:job | ConvertTo-Json -Depth 100 -Compress)
@@ -173,6 +176,7 @@ Test-Scenario 'active execution' $false 0 { $global:executions = '[{"properties"
 Test-Scenario 'unknown execution state' $false 0 { $global:executions = '[{"properties":{"status":"Mystery"}}]' }
 Test-Scenario 'malformed execution list' $false 0 { $global:executions = '{}' }
 Test-Scenario 'job changed before start' $false 0 { $global:changedJob = New-Job; $global:changedJob.configuration.replicaRetryLimit = 1 }
+Test-Scenario 'workload profile changed before start' $false 0 { $global:changedJob = New-Job; $global:changedJob.workloadProfileName = 'other' }
 Test-Scenario 'Azure unavailable' $false 0 { $global:azFailure = 'containerapp job show' }
 Test-Scenario 'missing execution name' $false 1 { $global:executionName = '' }
 Test-Scenario 'execution failed' $false 1 { $global:status = 'Failed' }

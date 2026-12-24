@@ -1159,7 +1159,7 @@ and uses the `development-migration` GitHub environment. Before enabling it:
    be equally restricted; do not let untrusted users change any trusted value.
 
    ```powershell
-	  $json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,identity:identity,configuration:properties.configuration,template:properties.template}' --output json --only-show-errors
+	  $json = az containerapp job show --resource-group $ResourceGroup --name $JobName --query '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}' --output json --only-show-errors
    if ($LASTEXITCODE -ne 0) { throw 'Unable to read the job.' }
    $canonical = ($json -join "`n" | ConvertFrom-Json | ConvertTo-Json -Depth 100 -Compress)
    [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
@@ -1167,6 +1167,7 @@ and uses the `development-migration` GitHub environment. Before enabling it:
 
    Use PowerShell 7 and the same Azure CLI output shape as the GitHub runner;
    serialization or provider changes can alter the fingerprint and fail closed.
+   Recompute fingerprints created before the query included the workload profile.
 
 Before each run, confirm no other migration is active and keep all other job
 starters and configuration writers excluded until this run finishes. GitHub
