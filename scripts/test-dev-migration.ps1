@@ -208,13 +208,15 @@ function Test-StarterProbe($name, [bool]$shouldSucceed, [int]$expectedReads, [sc
 	if ($succeeded -ne $shouldSucceed -or $global:probeReads -ne $expectedReads -or $global:starts -ne 0) {
 		throw "Probe '$name' failed: succeeded=$succeeded reads=$global:probeReads starts=$global:starts error=$global:lastError"
 	}
+	$global:LASTEXITCODE = 0
 	Write-Output "PASS starter probe $name"
 }
 
 Test-StarterProbe 'approved read' $true 1 {}
 Test-StarterProbe 'missing approval' $false 0 { $global:approvals = '[]' }
 Test-StarterProbe 'wrong client' $false 0 { $global:probeAccount = '{"id":"11111111-2222-3333-4444-555555555555","user":{"type":"servicePrincipal","name":"ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"}}' }
-Test-StarterProbe 'wrong subscription' $false 0 { param($p) $p.ExpectedSubscriptionId = 'ffffffff-2222-3333-4444-555555555555' }
+Test-StarterProbe 'job subscription mismatch' $false 0 { param($p) $p.ExpectedSubscriptionId = 'ffffffff-2222-3333-4444-555555555555' }
+Test-StarterProbe 'wrong account subscription' $false 0 { $global:probeAccount = '{"id":"ffffffff-2222-3333-4444-555555555555","user":{"type":"servicePrincipal","name":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}}' }
 Test-StarterProbe 'unsafe job ID' $false 0 { param($p) $p.JobResourceId += '?other=1' }
 Test-StarterProbe 'different returned job' $false 1 { $global:probeResponse += '-other' }
 Test-StarterProbe 'Azure read fails' $false 0 { $global:azFailure = 'rest --method get' }
