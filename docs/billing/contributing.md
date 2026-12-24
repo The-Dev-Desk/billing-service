@@ -1087,11 +1087,16 @@ uncommitted, access-controlled variable file using this shape:
 
 ```hcl
 migration_job = {
-  name          = "billing-migrate"
-  identity_name = "billing-migration-identity"
-  image         = "ghcr.io/<your-lowercase-github-owner>/billing-migrate@sha256:<verified-64-character-digest>"
+  name                  = "billing-migrate"
+  identity_name         = "billing-migration-identity"
+  image                 = "ghcr.io/<your-lowercase-github-owner>/billing-migrate@sha256:<verified-64-character-digest>"
+  workload_profile_name = "<existing-consumption-workload-profile-name>"
 }
 ```
+
+The optional `workload_profile_name` defaults to unset. For an environment
+with named workload profiles, set it to the existing Consumption profile
+name so Terraform matches the profile selected by Azure.
 
 Before enabling it, ensure the exact reviewed migration image is available in
 GHCR and verify its digest and source revision. Review the plan,
