@@ -136,6 +136,63 @@ variable "development_registry" {
   }
 }
 
+variable "development_api" {
+  description = "Explicit opt-in to Development-only Billing routes. All secret fields are versioned Key Vault references, never secret values."
+  type = object({
+    identity_authority      = string
+    identity_audience       = string
+    identity_origin         = string
+    mfa_claim_namespace     = string
+    allowed_clients         = list(string)
+    trusted_proxy_addresses = list(string)
+    stripe_key = optional(object({
+      name    = string
+      version = string
+    }))
+    checkout = optional(object({
+      success_url = string
+      cancel_url  = string
+      prices      = map(string)
+    }))
+    webhook = optional(object({
+      secret_name    = string
+      secret_version = string
+      processing     = optional(bool, false)
+    }))
+  })
+  default = null
+
+  validation {
+    condition = var.development_api == null ? true : var.deploy_api && var.development_registry != null ? (
+      length(var.development_api.allowed_clients) > 0 &&
+      alltrue([for client in var.development_api.allowed_clients : length(trimspace(client)) > 0 && length(client) <= 256 && client == trimspace(client)]) &&
+      length(var.development_api.trusted_proxy_addresses) > 0 &&
+      alltrue([for address in var.development_api.trusted_proxy_addresses : can(cidrhost("${address}/32", 0)) && !strcontains(address, ":") && !contains(["0.0.0.0", "255.255.255.255"], address)]) &&
+      (var.development_api.checkout == null ? true : var.development_api.stripe_key != null) &&
+      (var.development_api.checkout == null ? true : (
+        length(var.development_api.checkout.prices) > 0 &&
+        alltrue([for module, price in var.development_api.checkout.prices :
+          can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$", module)) && !strcontains(module, "__") &&
+          can(regex("^price_[A-Za-z0-9]+$", price))
+        ])
+      )) &&
+      (var.development_api.webhook == null ? true : (!var.development_api.webhook.processing || var.development_api.stripe_key != null)) &&
+      (var.development_api.stripe_key == null ? true : (
+        can(regex("^[a-zA-Z0-9-]+$", var.development_api.stripe_key.name)) &&
+        can(regex("^[a-fA-F0-9]{32}$", var.development_api.stripe_key.version)) &&
+        lower(var.development_api.stripe_key.name) != lower(var.development_registry.password_secret_name)
+      )) &&
+      (var.development_api.webhook == null ? true : (
+        can(regex("^[a-zA-Z0-9-]+$", var.development_api.webhook.secret_name)) &&
+        can(regex("^[a-fA-F0-9]{32}$", var.development_api.webhook.secret_version)) &&
+        lower(var.development_api.webhook.secret_name) != lower(var.development_registry.password_secret_name) &&
+        (var.development_api.stripe_key == null ? true : lower(var.development_api.webhook.secret_name) != lower(var.development_api.stripe_key.name))
+      ))
+    ) : false
+    error_message = "Development API configuration requires a deployed API, registry reference, clients, exact IPv4 proxy addresses, distinct versioned secrets, and valid Checkout prices and Stripe key references where required."
+  }
+}
+
 variable "app_image" {
   description = "Billing API image in GHCR, pinned by SHA-256 digest."
   type        = string
