@@ -21,6 +21,7 @@ resource "azurerm_container_app_job" "migration" {
   location                     = var.location
   resource_group_name          = local.billing_resource_group_name
   container_app_environment_id = var.container_app_environment_id
+  workload_profile_name        = var.migration_job.workload_profile_name
   replica_timeout_in_seconds   = 1800
   replica_retry_limit          = 0
 

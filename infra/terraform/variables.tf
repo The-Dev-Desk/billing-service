@@ -16,9 +16,10 @@ variable "ghcr_owner" {
 variable "migration_job" {
   description = "Optional manual migration job; the immutable image must already exist in GHCR."
   type = object({
-    name          = string
-    identity_name = string
-    image         = string
+    name                  = string
+    identity_name         = string
+    image                 = string
+    workload_profile_name = optional(string)
   })
   default = null
 
@@ -29,9 +30,13 @@ variable "migration_job" {
       can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{1,126}[A-Za-z0-9_]$", var.migration_job.identity_name)) &&
       lower(var.migration_job.identity_name) != lower(var.identity_name) &&
       can(regex("^ghcr[.]io/[a-z0-9-]+/billing-migrate@sha256:[a-f0-9]{64}$", var.migration_job.image)) &&
-      startswith(var.migration_job.image, "ghcr.io/${var.ghcr_owner}/billing-migrate@sha256:")
+      startswith(var.migration_job.image, "ghcr.io/${var.ghcr_owner}/billing-migrate@sha256:") &&
+      (var.migration_job.workload_profile_name == null ? true : (
+        length(trimspace(var.migration_job.workload_profile_name)) > 0 &&
+        var.migration_job.workload_profile_name == trimspace(var.migration_job.workload_profile_name)
+      ))
     )
-    error_message = "Use distinct valid job and identity names and an immutable Billing migration image in GHCR."
+    error_message = "Use distinct valid job and identity names, an immutable Billing migration image in GHCR, and an optional nonempty workload profile name without surrounding whitespace."
   }
 }
 

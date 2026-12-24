@@ -175,6 +175,11 @@ run "billing_resource_group_is_explicit" {
     )
     error_message = "The opt-in Billing resource group must host the app and identity without moving the shared SQL server."
   }
+
+  assert {
+    condition     = azurerm_container_app_job.migration[0].workload_profile_name == null
+    error_message = "The migration workload profile must remain unset by default."
+  }
 }
 
 run "free_tier_creates_new_serverless_database" {
@@ -349,9 +354,10 @@ run "migration_job_is_manual_and_separate" {
   command = plan
   variables {
     migration_job = {
-      name          = "billing-migrate"
-      identity_name = "billing-migration-identity"
-      image         = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      name                  = "billing-migrate"
+      identity_name         = "billing-migration-identity"
+      image                 = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      workload_profile_name = "Consumption"
     }
   }
 
@@ -389,6 +395,7 @@ run "migration_job_is_manual_and_separate" {
   assert {
     condition = (
       azurerm_container_app_job.migration[0].manual_trigger_config[0].parallelism == 1 &&
+      azurerm_container_app_job.migration[0].workload_profile_name == "Consumption" &&
       azurerm_container_app_job.migration[0].manual_trigger_config[0].replica_completion_count == 1 &&
       azurerm_container_app_job.migration[0].replica_retry_limit == 0 &&
       azurerm_container_app_job.migration[0].replica_timeout_in_seconds == 1800 &&
@@ -412,6 +419,19 @@ run "migration_job_is_manual_and_separate" {
     )
     error_message = "The migration job must use the Billing database, managed identity, and encrypted SQL connection."
   }
+}
+
+run "reject_invalid_migration_workload_profile" {
+  command = plan
+  variables {
+    migration_job = {
+      name                  = "billing-migrate"
+      identity_name         = "billing-migration-identity"
+      image                 = "ghcr.io/example/billing-migrate@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      workload_profile_name = " Consumption "
+    }
+  }
+  expect_failures = [var.migration_job]
 }
 
 run "reject_mutable_migration_image" {
