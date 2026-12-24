@@ -23,7 +23,9 @@ jobs:
     environment: development-image-publish
     permissions:
       actions: read
+      attestations: write
       contents: read
+      id-token: write
       packages: write
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -67,9 +69,15 @@ jobs:
           ignore-unfixed: 'true'
           exit-code: '1'
       - name: Publish tested images by digest
+        id: published
         env:
           GH_TOKEN: ${{ github.token }}
           API_IMAGE_ID: ${{ steps.images.outputs.api }}
           MIGRATE_IMAGE_ID: ${{ steps.images.outputs.migrate }}
         shell: bash
         run: bash scripts/publish-development-images.sh
+      - name: Attest the tested migration image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ steps.published.outputs.migration_image }}
+          subject-digest: ${{ steps.published.outputs.migration_digest }}

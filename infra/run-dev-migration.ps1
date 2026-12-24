@@ -90,6 +90,14 @@ if ($Image -cnotmatch $imagePattern -or
 	throw 'The independently trusted immutable GHCR image, job hash and migration identity are required.'
 }
 Assert-GitHubGate
+$null = Invoke-CheckedCommand -Program gh -Arguments @(
+	'attestation', 'verify', "oci://$Image",
+	'--repo', $env:GITHUB_REPOSITORY,
+	'--cert-identity', "https://github.com/$env:GITHUB_REPOSITORY/.github/workflows/publish-images.yml@refs/heads/main",
+	'--source-digest', $TrustedRevision,
+	'--source-ref', 'refs/heads/main',
+	'--deny-self-hosted-runners'
+)
 Assert-Job
 $executionJson = Invoke-CheckedCommand az (@('containerapp', 'job', 'execution', 'list') + $jobArguments + @('--output', 'json', '--only-show-errors'))
 try { $executions = ConvertFrom-Json -InputObject $executionJson } catch { throw 'Azure returned an invalid execution list.' }
