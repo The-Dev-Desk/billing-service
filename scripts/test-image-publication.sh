@@ -55,7 +55,9 @@ docker() {
 			if [[ "$MOCK_BAD_DIGEST" == true ]]; then
 				printf '%s: digest: invalid size: 123\n' "${2##*:}"
 			else
-				printf '%s: digest: sha256:%064d size: 123\n' "${2##*:}" 0
+				digest_number=2
+				if [[ "$2" == */billing-api:* ]]; then digest_number=1; fi
+				printf '%s: digest: sha256:%064d size: 123\n' "${2##*:}" "$digest_number"
 			fi ;;
 		*) echo 'Unexpected docker invocation.' >&2; return 1 ;;
 	esac
@@ -98,7 +100,9 @@ if [[ "$(grep -c '^push$' "$MOCK_LOG")" != 2 ]] || [[ "$(wc -l < "$GITHUB_STEP_S
 fi
 grep -q 'ghcr.io/example/billing-api@sha256:' "$GITHUB_STEP_SUMMARY"
 grep -q 'ghcr.io/example/billing-migrate@sha256:' "$GITHUB_STEP_SUMMARY"
+grep -qx 'api_image=ghcr.io/example/billing-api' "$GITHUB_OUTPUT"
+grep -qx "api_digest=sha256:$(printf '%064d' 1)" "$GITHUB_OUTPUT"
 grep -qx 'migration_image=ghcr.io/example/billing-migrate' "$GITHUB_OUTPUT"
-grep -qx "migration_digest=sha256:$(printf '%064d' 0)" "$GITHUB_OUTPUT"
+grep -qx "migration_digest=sha256:$(printf '%064d' 2)" "$GITHUB_OUTPUT"
 expect_failure env MOCK_BAD_DIGEST=true bash scripts/publish-development-images.sh
 echo 'Image publication guards passed without contacting a registry.'

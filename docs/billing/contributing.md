@@ -1064,8 +1064,12 @@ The workflow requires `PUBLISH` confirmation and successful latest main-branch
 CI, migration-image, and Terraform checks for that commit. It rebuilds both
 images, tests those exact images, scans for fixable high and critical issues,
 then publishes them and reports immutable digests in the job summary. If main
-moves during validation, dispatch again. A failure during publication may leave
-one image in the registry; a failed run is not an approved image pair. Review
+moves during validation, dispatch again. The workflow attests both image
+digests; verify the exact digest, repository, workflow, revision and runner
+before deployment. Images published before the API attestation was added need
+to be republished. Attestations do not replace configuration or workflow review.
+A failure during publication may leave one image in the registry; a failed run
+is not an approved image pair. Review
 package access, retention, and current GitHub Container Registry charges before
 use. Required reviewers may be unavailable for private repositories on some
 GitHub plans; verify [environment protection availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
