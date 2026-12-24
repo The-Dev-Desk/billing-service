@@ -51,6 +51,14 @@ function az {
 	$command = $args[0..2] -join ' '
 	if ($global:azFailure -eq $command) { $global:LASTEXITCODE = 1; return }
 	switch ($command) {
+		'account show --output' { return $global:probeAccount }
+		'rest --method get' {
+			$expected = @('rest', '--method', 'get', '--url', "https://management.azure.com$($global:probeJobId)?api-version=2024-03-01",
+				'--query', 'id', '--output', 'tsv', '--only-show-errors')
+			if (($args -join "`n") -cne ($expected -join "`n")) { throw 'Unexpected probe request.' }
+			$global:probeReads++
+			return $global:probeResponse
+		}
 		'containerapp job show' {
 			$queryIndex = [array]::IndexOf($args, '--query')
 			$expectedQuery = '{id:id,location:location,environmentId:properties.environmentId,workloadProfileName:properties.workloadProfileName,identity:identity,configuration:properties.configuration,template:properties.template}'
@@ -181,3 +189,34 @@ Test-Scenario 'Azure unavailable' $false 0 { $global:azFailure = 'containerapp j
 Test-Scenario 'missing execution name' $false 1 { $global:executionName = '' }
 Test-Scenario 'execution failed' $false 1 { $global:status = 'Failed' }
 Test-Scenario 'unknown execution result' $false 1 { $global:status = 'Mystery' }
+
+function Test-StarterProbe($name, [bool]$shouldSucceed, [int]$expectedReads, [scriptblock]$setup) {
+	Reset-Scenario
+	$subscription = '11111111-2222-3333-4444-555555555555'
+	$client = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+	$global:probeJobId = "/subscriptions/$subscription/resourceGroups/rg/providers/Microsoft.App/jobs/migration"
+	$global:probeResponse = $global:probeJobId
+	$global:probeAccount = @{ id = $subscription; user = @{ type = 'servicePrincipal'; name = $client } } | ConvertTo-Json -Compress
+	$global:probeReads = 0
+	$parameters = @{ JobResourceId = $global:probeJobId; ExpectedClientId = $client; ExpectedSubscriptionId = $subscription }
+	& $setup $parameters
+	$succeeded = $false
+	try {
+		& (Join-Path (Join-Path $global:root 'infra') 'verify-dev-migration-starter.ps1') @parameters | Out-Null
+		$succeeded = $true
+	} catch { $global:lastError = $_.Exception.Message }
+	if ($succeeded -ne $shouldSucceed -or $global:probeReads -ne $expectedReads -or $global:starts -ne 0) {
+		throw "Probe '$name' failed: succeeded=$succeeded reads=$global:probeReads starts=$global:starts error=$global:lastError"
+	}
+	$global:LASTEXITCODE = 0
+	Write-Output "PASS starter probe $name"
+}
+
+Test-StarterProbe 'approved read' $true 1 {}
+Test-StarterProbe 'missing approval' $false 0 { $global:approvals = '[]' }
+Test-StarterProbe 'wrong client' $false 0 { $global:probeAccount = '{"id":"11111111-2222-3333-4444-555555555555","user":{"type":"servicePrincipal","name":"ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee"}}' }
+Test-StarterProbe 'job subscription mismatch' $false 0 { param($p) $p.ExpectedSubscriptionId = 'ffffffff-2222-3333-4444-555555555555' }
+Test-StarterProbe 'wrong account subscription' $false 0 { $global:probeAccount = '{"id":"ffffffff-2222-3333-4444-555555555555","user":{"type":"servicePrincipal","name":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}}' }
+Test-StarterProbe 'unsafe job ID' $false 0 { param($p) $p.JobResourceId += '?other=1' }
+Test-StarterProbe 'different returned job' $false 1 { $global:probeResponse += '-other' }
+Test-StarterProbe 'Azure read fails' $false 0 { $global:azFailure = 'rest --method get' }

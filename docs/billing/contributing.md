@@ -1151,8 +1151,13 @@ The Terraform operator needs the reviewed managed-identity, federated
 credential, role-definition and role-assignment permissions for this stage.
 Never allow a plan to replace an existing starter or its credential without a
 separate access and recovery review. An import or successful plan does not
-test the GitHub token exchange; verify it separately before relying on the
-workflow.
+test the GitHub token exchange. After configuring the starter's `AZURE_*`
+environment secrets, dispatch `Verify development migration starter` on
+current `main`, supplying the exact Azure migration job resource ID. Its
+separately approved, read-only probe checks the recorded environment approval,
+authenticates as the configured principal and reads that job; it does not
+start an execution. The identity still has sensitive start permission, so
+protect this workflow and environment as strictly as the migration workflow.
 
 ### Approval-gated development migration
 
