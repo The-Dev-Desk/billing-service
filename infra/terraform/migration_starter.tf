@@ -60,7 +60,6 @@ resource "azurerm_role_assignment" "migration_starter" {
   role_definition_id = azurerm_role_definition.migration_starter[0].role_definition_resource_id
   principal_id       = azurerm_user_assigned_identity.migration_starter[0].principal_id
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # Temporarily permit the reviewed development job rename. Restore
+  # prevent_destroy on this assignment immediately after the transition.
 }
