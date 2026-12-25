@@ -1,10 +1,8 @@
-using System.Data.Common;
 using System.Text.Json;
 using Billing.Application.Payments;
 using Billing.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
@@ -73,7 +71,7 @@ public sealed class WebhookRuntimePermissionTests
                 """);
             var connectionString = new SqlConnectionStringBuilder(fixture.ConnectionString) { Pooling = false }.ConnectionString;
             var options = new DbContextOptionsBuilder<BillingDbContext>().UseSqlServer(connectionString)
-                .AddInterceptors(new ImpersonateUserInterceptor(principal)).Options;
+                .AddInterceptors(new SqlFixture.ImpersonateUserInterceptor(principal)).Options;
             var contexts = new PooledDbContextFactory<BillingDbContext>(options);
             await using (var restricted = await contexts.CreateDbContextAsync())
             {
@@ -167,17 +165,4 @@ public sealed class WebhookRuntimePermissionTests
         };
     }
 
-    private sealed class ImpersonateUserInterceptor(string principal) : DbConnectionInterceptor
-    {
-        public override async Task ConnectionOpenedAsync(DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = "EXECUTE AS USER = @principal";
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = "@principal";
-            parameter.Value = principal;
-            command.Parameters.Add(parameter);
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-    }
 }

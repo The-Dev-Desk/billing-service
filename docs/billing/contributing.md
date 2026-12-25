@@ -958,6 +958,16 @@ access at each secret-name scope; the container references pinned versions.
 It configures managed-identity SQL authentication, but the separate database
 principal and least-privilege permissions must still be provisioned and verified.
 
+For payer-only operation, with Checkout and webhooks disabled, a database
+administrator can run `infra/sql/payer-runtime.sql` against the migrated Billing
+database, then assign only `BillingPayerRuntime` to the verified Billing API
+managed-identity database user. The script refuses to alter an existing role.
+Verify the identity's SQL SID against its managed-identity client ID and inspect
+effective permissions and other memberships before assigning it. The role has
+only `SELECT` and `INSERT` on the two payer-association tables; it does not
+provide Checkout, webhook, or other optional feature permissions. Provision and
+test separate least-privilege grants before enabling those features.
+
 Ingress remains internal. Proxy addresses must identify the exact immediate
 IPv4 proxies and are trusted for one `X-Forwarded-Proto` hop only. Verify the
 actual ingress path strips client-supplied forwarding headers and that only the
