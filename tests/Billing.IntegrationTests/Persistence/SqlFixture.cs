@@ -1,5 +1,7 @@
+using System.Data.Common;
 using Billing.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Testcontainers.MsSql;
 using Xunit;
@@ -24,6 +26,20 @@ public sealed class SqlFixture : IAsyncLifetime
         await container.StartAsync();
         await using var context = CreateContext();
         await context.Database.MigrateAsync();
+    }
+
+    internal sealed class ImpersonateUserInterceptor(string principal) : DbConnectionInterceptor
+    {
+        public override async Task ConnectionOpenedAsync(DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "EXECUTE AS USER = @principal";
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@principal";
+            parameter.Value = principal;
+            command.Parameters.Add(parameter);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     /// <summary>Creates a context against the isolated test database.</summary>
