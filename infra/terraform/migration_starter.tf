@@ -9,10 +9,6 @@ resource "azurerm_user_assigned_identity" "migration_starter" {
   name                = var.migration_starter.identity_name
   resource_group_name = local.billing_identity_resource_group_name
   location            = var.location
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "azurerm_federated_identity_credential" "migration_starter" {
@@ -23,10 +19,6 @@ resource "azurerm_federated_identity_credential" "migration_starter" {
   audience                  = ["api://AzureADTokenExchange"]
   issuer                    = "https://token.actions.githubusercontent.com"
   subject                   = var.migration_starter.subject
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "azurerm_role_definition" "migration_starter" {
@@ -59,8 +51,4 @@ resource "azurerm_role_assignment" "migration_starter" {
   scope              = azurerm_container_app_job.migration[0].id
   role_definition_id = azurerm_role_definition.migration_starter[0].role_definition_resource_id
   principal_id       = azurerm_user_assigned_identity.migration_starter[0].principal_id
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
