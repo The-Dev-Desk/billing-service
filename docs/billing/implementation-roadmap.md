@@ -106,13 +106,13 @@ real authenticated lifecycle are verified.
 
 - The Stripe test prices and the configured payment-method portal were checked
   against the sandbox. A separate local database has the clean initial migration.
-- An undeployed Terraform foundation describes a separate Billing database and an
-  internal, billing-disabled Container App using shared Azure infrastructure.
-  Mocked plan tests and CI do not establish that Azure resources exist or work.
+- A development Terraform deployment includes a separate Billing database and
+  an internal, billing-disabled Container App on shared Azure infrastructure.
+  Mocked plan tests and CI do not establish end-to-end readiness.
 - A manually approved image-publication workflow builds, tests, and scans both
   release images before publishing immutable digests. It does not configure or
-  deploy Azure, run migrations, or enable Billing; GitHub environment protection
-  and real workflow validation are still required.
+  deploy Azure, run migrations, or enable Billing; verify the protected
+  deployment workflows and environment controls for each deployment.
 - Identity trust settings were copied to Billing's local User Secrets. Identity's
   Development settings leave tenant MFA enforcement off unless overridden;
   Billing requires recent MFA evidence. Do not weaken this check for testing.
