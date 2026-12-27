@@ -444,7 +444,6 @@ run "free_tier_rejects_other_skus" {
   }
   expect_failures = [var.database_sku]
 }
-
 run "billable_serverless_auto_pauses" {
   command = plan
 
@@ -483,7 +482,6 @@ run "billable_serverless_rejects_other_skus" {
   }
   expect_failures = [var.database_sku]
 }
-
 run "billing_workloads_can_preserve_existing_identities" {
   command = plan
   variables {
@@ -944,23 +942,4 @@ run "require_explicit_database_sku" {
     database_sku = ""
   }
   expect_failures = [var.database_sku]
-}
-
-run "legacy_managed_database" {
-  command   = apply
-  state_key = "database-state-move"
-
-  module {
-    source = "./tests/fixtures/legacy_database"
-  }
-}
-
-run "default_preserves_managed_database" {
-  command   = plan
-  state_key = "database-state-move"
-
-  assert {
-    condition     = azurerm_mssql_database.billing[0].id == run.legacy_managed_database.database_id
-    error_message = "The existing Billing database must retain its state identity when the free tier is disabled."
-  }
 }

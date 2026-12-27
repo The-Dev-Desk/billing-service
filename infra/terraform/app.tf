@@ -68,11 +68,6 @@ resource "azurerm_role_assignment" "registry_secret" {
   principal_id         = azurerm_user_assigned_identity.api.principal_id
 }
 
-moved {
-  from = azurerm_role_assignment.registry_secret
-  to   = azurerm_role_assignment.registry_secret[0]
-}
-
 resource "azurerm_role_assignment" "development_secret" {
   for_each = local.development_secrets
 
@@ -202,9 +197,4 @@ resource "azurerm_container_app" "api" {
   }
 
   depends_on = [azurerm_role_assignment.registry_secret, azurerm_role_assignment.development_secret]
-}
-
-moved {
-  from = azurerm_container_app.api
-  to   = azurerm_container_app.api[0]
 }
