@@ -3,6 +3,8 @@
 This guide configures a Stripe sandbox for the Billing API and local
 development. It complements the [local development guide](contributing.md),
 which documents the Identity, SQL, endpoint, and security prerequisites.
+For Azure development prerequisites, see the
+[Azure development runbook](azure-development.md).
 
 > **Development only.** Billing routes are opt-in and restricted to the
 > Development environment. The current service is a foundation, not a complete
