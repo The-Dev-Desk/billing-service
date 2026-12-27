@@ -155,6 +155,12 @@ Identity's `billing_api_upstream` or enabling either edge. A webhook relies on
 its Stripe signature and test-mode checks; account routes still require bearer
 authorization, owner checks, and recent MFA.
 
+Billing's `api_ingress_fqdn` output reports the deployed app's ingress hostname,
+not the shared environment's DNS suffix; it is null when the API is absent.
+After verifying its DNS, TLS and reachability from Identity, use the hostname
+without a scheme or path for Identity's `billing_api_upstream`. The output
+alone does not establish connectivity or authorization.
+
 `webhook.processing = true` starts the reconciliation worker and keeps at
 least one replica running, with associated cost. Ingestion alone does not
 process events. Review supported events, backlog, recovery, monitoring, SQL
