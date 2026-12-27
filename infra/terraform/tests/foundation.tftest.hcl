@@ -40,6 +40,8 @@ run "development_api_uses_references_and_internal_ingress" {
       strcontains(local.development_environment["ConnectionStrings__Billing"], "Database=Billing;") &&
       azurerm_role_assignment.development_secret["stripe-key"].scope == "${var.development_registry.key_vault_id}/secrets/stripe-test-key" &&
       azurerm_role_assignment.development_secret["webhook-signing"].scope == "${var.development_registry.key_vault_id}/secrets/stripe-webhook" &&
+      !contains(keys(local.development_secrets), "identity-ca") &&
+      !contains(keys(local.development_environment), "Billing__Identity__TrustCaFile") &&
       length(azurerm_container_app.api[0].secret) == 3 &&
       one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.secret_name if setting.name == "Billing__Stripe__SecretKey"]) == "stripe-key" &&
       one([for setting in azurerm_container_app.api[0].template[0].container[0].env : setting.secret_name if setting.name == "Billing__Stripe__WebhookSecret"]) == "webhook-signing" &&
@@ -48,6 +50,65 @@ run "development_api_uses_references_and_internal_ingress" {
     )
     error_message = "Development must use managed SQL identity, versioned secret references and internal ingress."
   }
+}
+
+run "development_api_uses_versioned_identity_ca" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      identity_ca             = { name = "identity-ca", version = "dddddddddddddddddddddddddddddddd" }
+    }
+  }
+  assert {
+    condition = (
+      azurerm_role_assignment.development_secret["identity-ca"].scope == "${var.development_registry.key_vault_id}/secrets/identity-ca" &&
+      one([for secret in azurerm_container_app.api[0].secret : secret.key_vault_secret_id if secret.name == "identity-ca"]) == "${local.vault_url}/secrets/identity-ca/dddddddddddddddddddddddddddddddd" &&
+      local.development_environment["Billing__Identity__TrustCaFile"] == "/tmp/identity-ca.pem" &&
+      local.development_environment["Billing__Identity__TrustCaRevision"] == sha256(jsonencode(var.development_api.identity_ca)) &&
+      one([for volume in azurerm_container_app.api[0].template[0].volume : volume.storage_type if volume.name == "identity-ca"]) == "Secret" &&
+      one([for mount in azurerm_container_app.api[0].template[0].container[0].volume_mounts : mount.path if mount.name == "identity-ca"]) == "/tmp/identity-ca.pem"
+    )
+    error_message = "Private Identity CA trust must use a versioned, secret-scoped reference and mounted file."
+  }
+}
+
+run "development_rejects_reused_identity_ca_secret" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      identity_ca             = { name = "stripe-test-key", version = "dddddddddddddddddddddddddddddddd" }
+      stripe_key              = { name = "stripe-test-key", version = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    }
+  }
+  expect_failures = [var.development_api]
+}
+
+run "development_rejects_unversioned_identity_ca" {
+  command = plan
+  variables {
+    development_api = {
+      identity_authority      = "https://issuer.example/"
+      identity_audience       = "https://api.example/"
+      identity_origin         = "https://identity.example/"
+      mfa_claim_namespace     = "https://claims.example/"
+      allowed_clients         = ["client-example"]
+      trusted_proxy_addresses = ["10.1.2.3"]
+      identity_ca             = { name = "identity-ca", version = "latest" }
+    }
+  }
+  expect_failures = [var.development_api]
 }
 
 run "development_rejects_checkout_without_key" {

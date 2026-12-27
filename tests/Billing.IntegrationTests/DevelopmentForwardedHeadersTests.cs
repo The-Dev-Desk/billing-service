@@ -62,6 +62,37 @@ public sealed class DevelopmentForwardedHeadersTests
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
 
+    /// <summary>Invalid private CA configuration fails before account routes can serve requests.</summary>
+    [Fact]
+    public void Accounts_InvalidIdentityCaFailsStartup()
+    {
+        var caPath = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(caPath, "not a certificate");
+            using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Billing:Accounts:Enabled"] = "true",
+                    ["Billing:Identity:Authority"] = "https://issuer.example/",
+                    ["Billing:Identity:Origin"] = "https://identity.example/",
+                    ["Billing:Identity:Audience"] = "https://billing.example/",
+                    ["Billing:Identity:MfaClaimNamespace"] = "https://claims.example/",
+                    ["Billing:Identity:AllowedClients:0"] = "client",
+                    ["Billing:Identity:TrustCaFile"] = caPath,
+                    ["ConnectionStrings:Billing"] = "Server=localhost;Database=Billing"
+                }));
+            });
+            Assert.Throws<ArgumentException>(() => factory.CreateClient());
+        }
+        finally
+        {
+            File.Delete(caPath);
+        }
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(string environment, string address) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {

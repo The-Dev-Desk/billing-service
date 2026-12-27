@@ -99,6 +99,11 @@ development_api = {
   mfa_claim_namespace     = "<approved-https-mfa-claim-namespace-ending-in-slash>"
   allowed_clients         = ["<approved-human-client-id>"]
   trusted_proxy_addresses = ["<reviewed-immediate-proxy-ipv4-address>"]
+  # Optional: use only for an Identity origin with a private CA.
+  identity_ca = {
+    name    = "<identity-ca-secret-name>"
+    version = "<32-character-secret-version>"
+  }
   stripe_key = {
     name    = "<test-key-secret-name>"
     version = "<32-character-secret-version>"
@@ -129,6 +134,17 @@ Verify that only reviewed ingress can connect, strips client-supplied forwarding
 headers, and sets the scheme from TLS. If this cannot be guaranteed, do not
 enable the API or use trust-all forwarding. These controls have not been
 verified against the actual Container Apps network.
+
+Omit `identity_ca` when the Identity origin uses the system trust store.
+For a private Identity CA, store exactly one PEM CA certificate, without its
+private key, as a distinct versioned secret in the registry's Key Vault.
+Terraform grants the Billing API identity access only to that secret and
+mounts it as a file. The Identity client trusts only that CA for this origin;
+certificate chain, server usage, validity, and hostname checks remain enabled.
+Auth0 and other clients continue using system trust. The private CA policy
+does not check revocation; replace the trusted CA and rotate affected
+certificates if it is compromised. Changing the secret version creates a new
+app revision. Verify the actual hostname, CA, and connectivity before use.
 
 Ingress remains internal. A separately restricted HTTPS edge could expose only
 the Stripe webhook. Identity's opt-in TLS-verified `/billing-api/v1` proxy is
