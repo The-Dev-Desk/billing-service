@@ -15,4 +15,5 @@ are not implemented. Do not use with real customers or data.
 - [Architecture and release requirements](billing/architecture.md)
 - [Implementation roadmap](billing/implementation-roadmap.md)
 - [Stripe sandbox setup](billing/stripe-sandbox.md)
+- [Azure development deployment](billing/azure-development.md)
 - [Local development and contributions](billing/contributing.md)
