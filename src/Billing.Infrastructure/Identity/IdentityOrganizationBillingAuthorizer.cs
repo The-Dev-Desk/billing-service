@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Billing.Application.Authorization;
 
@@ -14,13 +16,29 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly HttpClient client;
     private readonly TimeSpan requestTimeout;
+    private readonly X509Certificate2? trustCertificate;
 
     /// <summary>Creates an authorizer for a trusted HTTPS Identity origin.</summary>
     /// <param name="identityOrigin">The configured Identity API origin, without a path.</param>
     /// <exception cref="ArgumentException">The configured origin is invalid.</exception>
     public IdentityOrganizationBillingAuthorizer(Uri identityOrigin)
-        : this(identityOrigin, CreateHandler(identityOrigin))
+        : this(identityOrigin, (string?)null)
     {
+    }
+
+    /// <summary>Creates an authorizer with optional private Identity CA trust.</summary>
+    /// <param name="identityOrigin">The configured Identity API origin, without a path.</param>
+    /// <param name="trustCaFile">An optional PEM file containing the private Identity CA.</param>
+    /// <exception cref="ArgumentException">The configured origin or CA certificate is invalid.</exception>
+    public IdentityOrganizationBillingAuthorizer(Uri identityOrigin, string? trustCaFile)
+        : this(identityOrigin, CreateHandler(identityOrigin, trustCaFile))
+    {
+    }
+
+    private IdentityOrganizationBillingAuthorizer(Uri identityOrigin, HandlerConfiguration configuration)
+        : this(identityOrigin, configuration.Handler)
+    {
+        trustCertificate = configuration.Certificate;
     }
 
     /// <summary>Creates an authorizer with an explicit request handler for isolated tests.</summary>
@@ -37,10 +55,42 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
         client = new HttpClient(handler) { BaseAddress = identityOrigin, Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    private static SocketsHttpHandler CreateHandler(Uri identityOrigin)
+    private static HandlerConfiguration CreateHandler(Uri identityOrigin, string? trustCaFile)
     {
         ValidateOrigin(identityOrigin);
-        return new SocketsHttpHandler { AllowAutoRedirect = false };
+        if (trustCaFile is null)
+            return new HandlerConfiguration(new SocketsHttpHandler { AllowAutoRedirect = false }, null);
+        if (string.IsNullOrWhiteSpace(trustCaFile))
+            throw new ArgumentException("Identity CA file must not be empty.", nameof(trustCaFile));
+
+        var pem = File.ReadAllText(trustCaFile);
+        if (!PemEncoding.TryFind(pem, out var fields) || pem[fields.Label] != "CERTIFICATE" ||
+            !string.IsNullOrWhiteSpace(pem[..fields.Location.Start]) || !string.IsNullOrWhiteSpace(pem[fields.Location.End..]))
+            throw new ArgumentException("Identity CA file must contain one PEM certificate.", nameof(trustCaFile));
+        var certificate = X509Certificate2.CreateFromPem(pem);
+        var owned = false;
+        try
+        {
+            var constraints = certificate.Extensions.OfType<X509BasicConstraintsExtension>().SingleOrDefault();
+            if (constraints is null || !constraints.CertificateAuthority)
+                throw new ArgumentException("Identity trust certificate must be a CA.", nameof(trustCaFile));
+            var policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                RevocationMode = X509RevocationMode.NoCheck
+            };
+            policy.CustomTrustStore.Add(certificate);
+            policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+            var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            handler.SslOptions.CertificateChainPolicy = policy;
+            owned = true;
+            return new HandlerConfiguration(handler, certificate);
+        }
+        finally
+        {
+            if (!owned)
+                certificate.Dispose();
+        }
     }
 
     private static void ValidateOrigin(Uri identityOrigin)
@@ -203,7 +253,13 @@ public sealed class IdentityOrganizationBillingAuthorizer : IOrganizationBilling
     }
 
     /// <summary>Disposes the owned HTTP client and handler.</summary>
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        client.Dispose();
+        trustCertificate?.Dispose();
+    }
+
+    private sealed record HandlerConfiguration(SocketsHttpHandler Handler, X509Certificate2? Certificate);
 
     private static void ValidateToken(string accessToken)
     {

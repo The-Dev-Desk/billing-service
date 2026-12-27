@@ -5,6 +5,9 @@ locals {
   registry_secret_url                  = var.development_registry == null ? null : "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net/secrets/${var.development_registry.password_secret_name}/${var.development_registry.password_secret_version}"
   vault_url                            = var.development_registry == null ? null : "https://${lower(element(reverse(split("/", var.development_registry.key_vault_id)), 0))}.vault.azure.net"
   development_secrets = var.development_api == null || !var.deploy_api || var.development_registry == null ? {} : merge(
+    var.development_api.identity_ca == null ? {} : {
+      identity-ca = var.development_api.identity_ca
+    },
     var.development_api.stripe_key == null ? {} : {
       stripe-key = var.development_api.stripe_key
     },
@@ -24,6 +27,10 @@ locals {
       Billing__Checkout__Enabled           = tostring(var.development_api.checkout != null)
       Billing__Stripe__LiveMode            = "false"
       ConnectionStrings__Billing           = "Server=tcp:${element(reverse(split("/", var.sql_server_id)), 0)}.database.windows.net,1433;Database=${local.billing_database_name};Authentication=Active Directory Managed Identity;User Id=${azurerm_user_assigned_identity.api.client_id};Encrypt=True;TrustServerCertificate=False"
+    },
+    var.development_api.identity_ca == null ? {} : {
+      Billing__Identity__TrustCaFile     = "/tmp/identity-ca.pem"
+      Billing__Identity__TrustCaRevision = sha256(jsonencode(var.development_api.identity_ca))
     },
     { for index, client in var.development_api.allowed_clients : "Billing__Identity__AllowedClients__${index}" => client },
     { for index, address in var.development_api.trusted_proxy_addresses : "Billing__TrustedProxyAddresses__${index}" => address },
@@ -125,6 +132,14 @@ resource "azurerm_container_app" "api" {
     min_replicas = try(var.development_api.webhook.processing, false) ? 1 : 0
     max_replicas = 1
 
+    dynamic "volume" {
+      for_each = contains(keys(local.development_secrets), "identity-ca") ? [1] : []
+      content {
+        name         = "identity-ca"
+        storage_type = "Secret"
+      }
+    }
+
     container {
       name   = "api"
       image  = var.app_image
@@ -153,6 +168,15 @@ resource "azurerm_container_app" "api" {
         content {
           name        = env.key
           secret_name = env.value
+        }
+      }
+
+      dynamic "volume_mounts" {
+        for_each = contains(keys(local.development_secrets), "identity-ca") ? [1] : []
+        content {
+          name     = "identity-ca"
+          path     = "/tmp/identity-ca.pem"
+          sub_path = "identity-ca"
         }
       }
 

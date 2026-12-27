@@ -145,6 +145,10 @@ variable "development_api" {
     mfa_claim_namespace     = string
     allowed_clients         = list(string)
     trusted_proxy_addresses = list(string)
+    identity_ca = optional(object({
+      name    = string
+      version = string
+    }))
     stripe_key = optional(object({
       name    = string
       version = string
@@ -187,6 +191,13 @@ variable "development_api" {
         can(regex("^[a-fA-F0-9]{32}$", var.development_api.webhook.secret_version)) &&
         lower(var.development_api.webhook.secret_name) != lower(var.development_registry.password_secret_name) &&
         (var.development_api.stripe_key == null ? true : lower(var.development_api.webhook.secret_name) != lower(var.development_api.stripe_key.name))
+      )) &&
+      (var.development_api.identity_ca == null ? true : (
+        can(regex("^[a-zA-Z0-9-]+$", var.development_api.identity_ca.name)) &&
+        can(regex("^[a-fA-F0-9]{32}$", var.development_api.identity_ca.version)) &&
+        lower(var.development_api.identity_ca.name) != lower(var.development_registry.password_secret_name) &&
+        (var.development_api.stripe_key == null ? true : lower(var.development_api.identity_ca.name) != lower(var.development_api.stripe_key.name)) &&
+        (var.development_api.webhook == null ? true : lower(var.development_api.identity_ca.name) != lower(var.development_api.webhook.secret_name))
       ))
     ) : false
     error_message = "Development API configuration requires a deployed API, registry reference, clients, exact IPv4 proxy addresses, distinct versioned secrets, and valid Checkout prices and Stripe key references where required."

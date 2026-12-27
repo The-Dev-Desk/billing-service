@@ -46,13 +46,16 @@ internal static class BillingAccountEndpoints
                 };
             });
         builder.Services.AddSingleton<IOrganizationBillingAuthorizer>(services =>
-            new IdentityOrganizationBillingAuthorizer(new Uri(services.GetRequiredService<IConfiguration>()["Billing:Identity:Origin"]!)));
+            CreateIdentityAuthorizer(services.GetRequiredService<IConfiguration>()));
         builder.Services.AddSingleton<IOrganizationMemberVerifier>(services =>
-            new IdentityOrganizationBillingAuthorizer(new Uri(services.GetRequiredService<IConfiguration>()["Billing:Identity:Origin"]!)));
+            CreateIdentityAuthorizer(services.GetRequiredService<IConfiguration>()));
         builder.Services.AddScoped<IBillingAccountStore, BillingAccountStore>();
         builder.Services.AddScoped<BillingAccountService>();
         builder.Services.AddSingleton<RequireStrongAuthenticationFilter>();
     }
+
+    private static IdentityOrganizationBillingAuthorizer CreateIdentityAuthorizer(IConfiguration configuration) =>
+        new(new Uri(configuration["Billing:Identity:Origin"]!), configuration["Billing:Identity:TrustCaFile"]);
 
     /// <summary>Maps payer routes when their development-only configuration is explicitly enabled.</summary>
     /// <param name="app">The API application.</param>
@@ -97,6 +100,8 @@ internal static class BillingAccountEndpoints
             string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Billing")))
             throw new InvalidOperationException("Billing accounts require HTTPS Identity authority and origin, an audience, and a Billing database connection.");
 
+        app.Services.GetRequiredService<IOrganizationBillingAuthorizer>();
+        app.Services.GetRequiredService<IOrganizationMemberVerifier>();
         app.Services.GetRequiredService<RequireStrongAuthenticationFilter>();
         var routes = app.MapGroup("/v1/billing-accounts").RequireAuthorization()
             .AddEndpointFilter(async (context, next) =>
