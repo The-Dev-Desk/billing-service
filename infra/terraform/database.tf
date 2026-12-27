@@ -14,11 +14,6 @@ resource "azurerm_mssql_database" "billing" {
   }
 }
 
-moved {
-  from = azurerm_mssql_database.billing
-  to   = azurerm_mssql_database.billing[0]
-}
-
 resource "azapi_resource" "free_billing_database" {
   count     = var.database_free_tier ? 1 : 0
   type      = "Microsoft.Sql/servers/databases@2025-01-01"
