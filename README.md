@@ -45,10 +45,12 @@ validation endpoint. No real Stripe account is needed to run the test suite.
 - [Architecture and release requirements](docs/billing/architecture.md)
 - [Implementation roadmap](docs/billing/implementation-roadmap.md)
 - [Stripe sandbox setup](docs/billing/stripe-sandbox.md)
+- [Azure development deployment](docs/billing/azure-development.md)
 - [Local development and contributions](docs/billing/contributing.md)
 
 The documentation site uses Zensical, like Identity. See the contribution
-guide for build and hosting instructions and the undeployed Azure foundation.
+guide for build and hosting instructions. The Azure development API is an
+internal, liveness-only deployment; Billing integration is not yet verified.
 
 ## Security
 

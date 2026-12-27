@@ -12,6 +12,7 @@ nav = [
   { "Architecture" = "billing/architecture.md" },
   { "Implementation roadmap" = "billing/implementation-roadmap.md" },
   { "Stripe sandbox setup" = "billing/stripe-sandbox.md" },
+  { "Azure development deployment" = "billing/azure-development.md" },
   { "Contributing" = "billing/contributing.md" },
 ]
 
