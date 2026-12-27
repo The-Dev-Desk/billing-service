@@ -889,8 +889,10 @@ policy is enabled by default.
 
 ## Azure foundation
 
-`infra/terraform` contains an undeployed foundation for a separate Billing SQL
-database and an internal Container App. It expects an existing, appropriately
+`infra/terraform` defines a foundation for a separate Billing SQL database and
+an internal Container App. It has been used for a partial development
+deployment; clean provisioning and end-to-end integration remain unverified.
+It expects an existing, appropriately
 secured SQL server, Container Apps environment, and Key Vault. The server may be
 shared with Identity, but the Billing database must be separate. Review the
 server's Entra-only authentication, private networking, backups, registry access,

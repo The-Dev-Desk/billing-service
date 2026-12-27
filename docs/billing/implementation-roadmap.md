@@ -9,8 +9,9 @@ The subscription and billing UI is planned in Identity's existing web
 application, not in this repository. Use Stripe for prices, billing calculations,
 payments, invoices, and supported hosted self-service. Billing owns payer
 authorization, organization and user seat allocation, and reliable coordination
-with Stripe and Identity. Do not retain legacy behavior solely for backward
-compatibility: the service has not been deployed.
+with Stripe and Identity. A development liveness-only API is deployed, but the
+functional integration remains unverified. Review compatibility and migration
+effects before changing or removing behavior.
 
 | Phase | Status | Completion criteria |
 | --- | --- | --- |
@@ -20,7 +21,7 @@ compatibility: the service has not been deployed.
 | 4. Subscription changes | In progress | Safely submit, reconcile, and recover authorized multi-product module and seat changes using Stripe's billing calculations. Sandbox provider observations are recorded in the [sandbox guide](stripe-sandbox.md); the Billing mutation remains unimplemented. |
 | 5. Lifecycle and operations | Not complete | Complete needed payment and cancellation handling, operational recovery, auditing, and monitoring without duplicating Stripe features. |
 | 6. Release hardening | In progress | Address authorization and revocation, secure configuration, persistence, observability, and production-focused tests; verify the complete sandbox lifecycle. Customer and hosted-session creation and Checkout reads have bounded Stripe request deadlines; the remaining hardening is outstanding. |
-| 7. Deployment and handoff | Not complete | Follow Identity's relevant Terraform, Azure, CI/CD, and documentation conventions; validate deployment artifacts and API contracts. A migration image is smoke-tested against disposable SQL; an approved deployment workflow and actual Azure validation remain outstanding. |
+| 7. Deployment and handoff | Not complete | Development infrastructure and a liveness-only API have been deployed. Verify clean provisioning, workload connectivity, integration, recovery, monitoring, and the complete deployment handoff. |
 | 8. Identity subscription UI | In progress | Implement and test Billing integration in Identity's web application; verify the authorized sandbox lifecycle without weakening MFA. |
 
 ## Identity web integration plan
